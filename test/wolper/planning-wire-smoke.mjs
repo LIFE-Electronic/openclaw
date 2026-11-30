@@ -236,13 +236,19 @@ try {
   const mainKey = "agent:main:main";
   const bootstrap = { pluginId: "wolper-planning", sessionKey: mainKey };
   const mainStatus = await rpc("plugins.sessionAction", { ...bootstrap, actionId: "status" });
-  assert.equal(mainStatus.result.phase, "off");
+  assert.equal(
+    mainStatus.ok,
+    false,
+    "Main must not advertise planning, even before its first turn",
+  );
+  assert.equal(mainStatus.code, "CONFLICT");
   const mainDraft = await rpc("plugins.sessionAction", {
     ...bootstrap,
     actionId: "transition",
     payload: { action: "enter", revision: 0, plan_id: null },
   });
-  assert.equal(mainDraft.result.phase, "planning");
+  assert.equal(mainDraft.ok, false);
+  assert.match(mainDraft.error, /Main/);
   const { key } = await rpc("sessions.create", { agentId: "main", label: "Plan proof" });
   const snapshot = async () => {
     const { sessions } = await rpc("sessions.list", { agentId: "main", search: key, limit: 10 });

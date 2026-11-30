@@ -439,7 +439,7 @@ export async function claimPluginSessionExecution(params: {
     if (
       !state ||
       value === undefined ||
-      owner.extension.approvedExecution?.currentKey(value) !== params.runId
+      owner.extension.approvedExecution?.currentKey(value, storeKey) !== params.runId
     ) {
       throw new Error("The approved execution has changed.");
     }
@@ -457,15 +457,15 @@ export function sessionRequiresManagedTools(params: {
   entry?: SessionEntry;
 }): boolean {
   const extensions = getGatewayPluginRegistry()?.sessionExtensions;
-  if (!params.sessionKey || !extensions?.some(({ extension }) => extension.requiresManagedTools))
-    return false;
+  const key = params.sessionKey;
+  if (!key || !extensions?.some(({ extension }) => extension.requiresManagedTools)) return false;
   const entry =
     params.entry ??
     loadPluginHostHookSessionEntry({ cfg: params.config ?? {}, sessionKey: params.sessionKey })
       .entry;
   return extensions.some(({ pluginId, extension }) => {
     const value = entry?.pluginExtensions?.[pluginId]?.[extension.namespace];
-    return value !== undefined && extension.requiresManagedTools?.(value) === true;
+    return value !== undefined && extension.requiresManagedTools?.(value, key) === true;
   });
 }
 

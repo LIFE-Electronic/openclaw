@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { definePluginEntry, jsonResult } from "openclaw/plugin-sdk/core";
+import { normalizeMainKey, parseAgentSessionKey } from "openclaw/plugin-sdk/routing";
 import {
   getSessionEntry,
   patchSessionEntry,
@@ -73,6 +74,19 @@ export default definePluginEntry({
   name: "BlueHouse Plan mode",
   description: "Research a task and review a revision before execution.",
   register(api) {
+    // Main also owns heartbeat and notification work. Check the routing key, never the chat label.
+    const mainKey = normalizeMainKey(api.config.session?.mainKey);
+    function supportsPlanning(sessionKey: string | undefined): sessionKey is string {
+      const key = sessionKey?.trim().toLowerCase();
+      if (!key || key === "global") return false;
+      const local = parseAgentSessionKey(key)?.rest ?? key;
+      return local !== "main" && local !== mainKey;
+    }
+    const unavailable = {
+      ok: false as const,
+      code: "CONFLICT" as const,
+      error: "Plan Mode is unavailable in the Main session. Open another chat to plan.",
+    };
     api.registerCommand({
       name: "plan",
       description: "Plan a task in BlueHouse",
@@ -85,16 +99,18 @@ export default definePluginEntry({
       namespace,
       description: "Current proposal and decision",
       projectAbsent: true,
-      project: ({ state, admittedExecutionKey }) => {
+      project: ({ state, admittedExecutionKey, sessionKey }) => {
+        if (!supportsPlanning(sessionKey)) return undefined;
         const plan = decode(state);
         return plan.phase === "approved"
           ? { ...plan, execution_admitted: plan.execution_id === admittedExecutionKey }
           : plan;
       },
-      requiresManagedTools: (state) => isPlanning(decode(state)),
+      requiresManagedTools: (state, key) => supportsPlanning(key) && isPlanning(decode(state)),
       approvedExecution: {
         keyPrefix: executionKeyPrefix,
-        currentKey: (state) => decode(state).execution_id ?? undefined,
+        currentKey: (state, key) =>
+          supportsPlanning(key) ? (decode(state).execution_id ?? undefined) : undefined,
       },
     });
     api.session.controls.registerSessionAction({
@@ -104,6 +120,7 @@ export default definePluginEntry({
       handler({ sessionKey }) {
         if (!sessionKey)
           return { ok: false, code: "CONFLICT", error: "A session key is required." };
+        if (!supportsPlanning(sessionKey)) return unavailable;
         const entry = getSessionEntry({ sessionKey });
         const state = read(entry);
         return {
@@ -137,6 +154,7 @@ export default definePluginEntry({
       async handler({ sessionKey, payload, sessionBusy }) {
         if (!sessionKey)
           return { ok: false, error: "A session key is required.", code: "CONFLICT" };
+        if (!supportsPlanning(sessionKey)) return unavailable;
         try {
           const action = payload as PlanAction;
           const next = await change(
@@ -161,7 +179,7 @@ export default definePluginEntry({
       },
     });
     api.on("before_prompt_build", (_event, ctx) => {
-      if (!ctx.sessionKey) return;
+      if (!supportsPlanning(ctx.sessionKey)) return;
       const current = read(getSessionEntry({ sessionKey: ctx.sessionKey }));
       if (!isPlanning(current)) return;
       if (ctx.runId) api.runContext.setRunContext({ runId: ctx.runId, namespace, value: true });
@@ -180,7 +198,7 @@ export default definePluginEntry({
       id: "planning-tools",
       description: "Restrict planning turns to inspected research tools.",
       evaluate(event, ctx) {
-        if (!ctx.sessionKey) return;
+        if (!supportsPlanning(ctx.sessionKey)) return;
         const state = read(getSessionEntry({ sessionKey: ctx.sessionKey }));
         const protectedRun = Boolean(
           ctx.runId && api.runContext.getRunContext({ runId: ctx.runId, namespace }),
@@ -198,7 +216,7 @@ export default definePluginEntry({
     api.registerTool(
       (ctx) => {
         const sessionKey = ctx.sessionKey;
-        if (!sessionKey) return null;
+        if (!supportsPlanning(sessionKey)) return null;
         const state = read(getSessionEntry({ sessionKey }));
         if (state.phase !== "planning") return null;
         return {

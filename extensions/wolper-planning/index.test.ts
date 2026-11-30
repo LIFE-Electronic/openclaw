@@ -28,6 +28,7 @@ describe("bundled planning plugin", () => {
       pluginExtensions: { unrelated: { existing: true } },
     };
     const api = {
+      config: { session: { mainKey: "home" } },
       session: {
         state: { registerSessionExtension: vi.fn() },
         controls: { registerSessionAction: vi.fn() },
@@ -92,8 +93,10 @@ describe("bundled planning plugin", () => {
         .execution_admitted,
     ).toBe(true);
     expect(approved.execution_id.startsWith(declared.approvedExecution.keyPrefix)).toBe(true);
-    expect(declared.approvedExecution.currentKey(approved)).toBe(approved.execution_id);
-    expect(declared.approvedExecution.currentKey(draft)).toBeUndefined();
+    expect(declared.approvedExecution.currentKey(approved, ctx.sessionKey)).toBe(
+      approved.execution_id,
+    );
+    expect(declared.approvedExecution.currentKey(draft, ctx.sessionKey)).toBeUndefined();
     expect((await action("approve", revision, draft.plan_id)).result).toEqual(approved);
     expect(env.entry.pluginExtensions?.unrelated).toEqual({ existing: true });
     api.runContext.getRunContext.mockReturnValue(true);
@@ -105,6 +108,36 @@ describe("bundled planning plugin", () => {
     const status = api.session.controls.registerSessionAction.mock.calls.find(
       ([a]) => a.id === "status",
     )![0].handler;
+    // Previously saved Main proposals must be inert even before an operator clears them.
+    for (const sessionKey of [
+      "agent:main:main",
+      "main",
+      "global",
+      "agent:ops:main",
+      "agent:ops:home",
+      "home",
+    ]) {
+      const main = { sessionKey, runId: "heartbeat" };
+      env.entry.pluginExtensions!["wolper-planning"] = { plan: feedback };
+      expect((await status(main)).ok, sessionKey).toBe(false);
+      expect(declared.project({ ...main, state: feedback })).toBeUndefined();
+      expect(declared.requiresManagedTools(feedback, sessionKey)).toBe(false);
+      expect(declared.approvedExecution.currentKey(approved, sessionKey)).toBeUndefined();
+      expect(hook({}, main)).toBeUndefined();
+      expect(guard({ toolName: "exec" }, main)).toBeUndefined();
+      expect(api.registerTool.mock.calls[0][0](main)).toBeNull();
+      for (const name of ["enter", "approve", "revise", "cancel"]) {
+        const result = await transition({
+          ...main,
+          payload: { action: name, revision: feedback.revision, plan_id: feedback.plan_id },
+        });
+        expect(result).toMatchObject({
+          ok: false,
+          code: "CONFLICT",
+          error: expect.stringContaining("Main"),
+        });
+      }
+    }
     env.entry = undefined;
     expect((await status(ctx)).result.phase).toBe("off");
     expect((await action("enter", 0, null)).result.phase).toBe("planning");

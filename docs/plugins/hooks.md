@@ -370,6 +370,12 @@ per plugin. This is the right seam for approval resumes, policy summaries,
 background monitor deltas, and command continuations that should be visible to
 the model on the next turn but should not become permanent system prompt text.
 
+For session-specific tool policies, the host passes the session key as the second
+argument to `requiresManagedTools(state, sessionKey)` and
+`approvedExecution.currentKey(state, sessionKey)`. A plugin can return
+`false` and `undefined` respectively for an ineligible session, including when
+an earlier version saved a decision there.
+
 Cleanup semantics are part of the contract. Session extension cleanup and
 runtime lifecycle cleanup callbacks receive `reset`, `delete`, `disable`, or
 `restart`. The host removes the owning plugin's persistent session extension

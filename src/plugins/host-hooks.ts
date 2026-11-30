@@ -42,11 +42,11 @@ export type PluginSessionExtensionRegistration = {
   /** Let a plugin advertise its default state on sessions created before first use. */
   projectAbsent?: boolean;
   /** True while a session requires the host to enforce policy on every tool call. */
-  requiresManagedTools?: (state: PluginJsonValue) => boolean;
+  requiresManagedTools?: (state: PluginJsonValue, sessionKey: string) => boolean;
   /** Reserve a chat.send key prefix so only the currently approved execution can be admitted. */
   approvedExecution?: {
     keyPrefix: string;
-    currentKey: (state: PluginJsonValue) => string | undefined;
+    currentKey: (state: PluginJsonValue, sessionKey: string) => string | undefined;
   };
   project?: (ctx: PluginSessionExtensionProjectionContext) => PluginJsonValue | undefined;
   cleanup?: (ctx: { reason: PluginHostCleanupReason; sessionKey?: string }) => void | Promise<void>;

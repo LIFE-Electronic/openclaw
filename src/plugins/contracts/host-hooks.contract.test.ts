@@ -739,7 +739,7 @@ describe("host-hook fixture plugin contract", () => {
           description: "Optional feature",
           projectAbsent: true,
           project: ({ state }) => state ?? { phase: "off" },
-          requiresManagedTools: (value) => value === "protected",
+          requiresManagedTools: (value, key) => key === "agent:main:main" && value === "protected",
         });
         api.registerSessionExtension({
           namespace: "other",
@@ -1103,7 +1103,8 @@ describe("host-hook fixture plugin contract", () => {
           description: "Reviewed execution",
           approvedExecution: {
             keyPrefix: "approved-",
-            currentKey: (state) => (typeof state === "string" ? state : undefined),
+            currentKey: (state, key) =>
+              key === "agent:main:main" && typeof state === "string" ? state : undefined,
           },
         });
       },
