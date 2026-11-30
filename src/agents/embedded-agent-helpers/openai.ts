@@ -12,10 +12,7 @@ type OpenAIToolCallBlock = {
   id?: unknown;
 };
 
-type OpenAIReasoningSignature = {
-  id: string;
-  type: string;
-};
+type OpenAIReasoningSignature = { id?: unknown; type?: unknown; encrypted_content?: unknown };
 
 type DowngradeOpenAIReasoningBlocksOptions = {
   dropReplayableReasoning?: boolean;
@@ -25,36 +22,39 @@ const OPENAI_RESPONSES_ID_MAX_LENGTH = 64;
 const OPENAI_RESPONSES_CALL_ID_RE = /^call_[A-Za-z0-9_-]{1,59}$/;
 const OPENAI_RESPONSES_FUNCTION_CALL_ITEM_ID_RE = /^fc_[A-Za-z0-9_-]{1,61}$/;
 
-function parseOpenAIReasoningSignature(value: unknown): OpenAIReasoningSignature | null {
+function classifyOpenAIReasoningSignature(value: unknown): "replayable" | "redacted" | null {
   if (!value) {
     return null;
   }
-  let candidate: { id?: unknown; type?: unknown } | null = null;
+  let candidate: OpenAIReasoningSignature | null = null;
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) {
       return null;
     }
     try {
-      candidate = JSON.parse(trimmed) as { id?: unknown; type?: unknown };
+      candidate = JSON.parse(trimmed) as OpenAIReasoningSignature;
     } catch {
       return null;
     }
   } else if (typeof value === "object") {
-    candidate = value as { id?: unknown; type?: unknown };
+    candidate = value as OpenAIReasoningSignature;
   }
   if (!candidate) {
     return null;
   }
   const id = typeof candidate.id === "string" ? candidate.id : "";
   const type = typeof candidate.type === "string" ? candidate.type : "";
-  if (!id.startsWith("rs_")) {
+  if (type !== "reasoning" && !type.startsWith("reasoning.")) {
     return null;
   }
-  if (type === "reasoning" || type.startsWith("reasoning.")) {
-    return { id, type };
+  // Old transcripts may have a credential mask inside provider ciphertext.
+  // Removing that block only from replay preserves the user's visible history.
+  const encrypted = candidate.encrypted_content;
+  if (typeof encrypted === "string" && (encrypted.includes("…") || encrypted.includes("***"))) {
+    return "redacted";
   }
-  return null;
+  return id.startsWith("rs_") ? "replayable" : null;
 }
 
 function hasFollowingNonThinkingBlock(
@@ -319,7 +319,7 @@ export function downgradeOpenAIFunctionCallReasoningPairs(
         const thinkingBlock = block as OpenAIThinkingBlock;
         if (
           thinkingBlock.type === "thinking" &&
-          parseOpenAIReasoningSignature(thinkingBlock.thinkingSignature)
+          classifyOpenAIReasoningSignature(thinkingBlock.thinkingSignature) === "replayable"
         ) {
           seenReplayableReasoning = true;
           return block;
@@ -442,12 +442,12 @@ export function downgradeOpenAIReasoningBlocks(
         nextContent.push(block);
         continue;
       }
-      const signature = parseOpenAIReasoningSignature(record.thinkingSignature);
+      const signature = classifyOpenAIReasoningSignature(record.thinkingSignature);
       if (!signature) {
         nextContent.push(block);
         continue;
       }
-      if (options.dropReplayableReasoning) {
+      if (signature === "redacted" || options.dropReplayableReasoning) {
         changed = true;
         continue;
       }

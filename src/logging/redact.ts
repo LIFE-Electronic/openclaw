@@ -49,6 +49,8 @@ const SHELL_REFERENCE_PRESERVING_PATTERN_SOURCES = new Set([
 ]);
 const shellReferencePreservingPatterns = new WeakSet<RegExp>();
 
+// Boundary used by upstream's AWS access identifier patterns.
+const BASE64_SAFE_TOKEN_BOUNDARY = String.raw`(^|[^A-Za-z0-9])(?<!;base64,[A-Za-z0-9+/=]*)`;
 const DEFAULT_REDACT_PATTERNS: string[] = [
   // ENV-style assignments. Keep this case-sensitive so diagnostics like
   // `Unrecognized key: "llm"` do not lose the actual config key.
@@ -89,6 +91,7 @@ const DEFAULT_REDACT_PATTERNS: string[] = [
   String.raw`(pplx-[A-Za-z0-9_-]{10,})`,
   String.raw`(npm_[A-Za-z0-9]{10,})`,
   // Additional access-key and token-style prefixes.
+  String.raw`${BASE64_SAFE_TOKEN_BOUNDARY}(A[KS]IA[A-Z0-9]{16})`,
   String.raw`(AKID[A-Za-z0-9]{10,})`,
   String.raw`(LTAI[A-Za-z0-9]{10,})`,
   String.raw`(hf_[A-Za-z0-9]{10,})`,
@@ -100,7 +103,7 @@ const DEFAULT_REDACT_PATTERNS: string[] = [
 let defaultResolvedPatterns: RegExp[] | undefined;
 
 const DEFAULT_REDACT_PREFILTER_RE =
-  /(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|COOKIE|SIGNATURE|CARD|CVC|CVV|PAYMENT|PRIVATE KEY|[?&]pass=|security[-_]?code|securityCode|\bBearer\s+|sk-|ghp_|github_pat_|xox[baprs]-|xapp-|gsk_|AIza|ya29\.|1\/\/0|eyJ|pplx-|npm_|AKID|LTAI|hf_|r8_|\bbot\d{6,}:|\b\d{6,}:[A-Za-z0-9_-]{20,})/i;
+  /(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|COOKIE|SIGNATURE|CARD|CVC|CVV|PAYMENT|PRIVATE KEY|[?&]pass=|security[-_]?code|securityCode|\bBearer\s+|sk-|ghp_|github_pat_|xox[baprs]-|xapp-|gsk_|AIza|ya29\.|1\/\/0|eyJ|pplx-|npm_|A[KS]IA[A-Z0-9]|AKID|LTAI|hf_|r8_|\bbot\d{6,}:|\b\d{6,}:[A-Za-z0-9_-]{20,})/i;
 
 export type RedactOptions = {
   mode?: RedactSensitiveMode;
