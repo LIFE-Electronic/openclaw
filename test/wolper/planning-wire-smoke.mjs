@@ -282,7 +282,10 @@ try {
   assert.equal(review.phase, "review");
   assert.equal(review.plan_id, original.plan_id);
   assert.equal(review.revision, editing.revision + 1);
-  await assert.rejects(action("approve", original), /plan has changed/i);
+  const stale = await action("approve", original);
+  assert.equal(stale.ok, false);
+  assert.equal(stale.code, "CONFLICT");
+  assert.deepEqual(await snapshot(), review);
   assert.equal(await fs.readFile(file, "utf8"), "before");
   await stop();
   await start();
