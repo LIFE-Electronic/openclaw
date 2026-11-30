@@ -140,8 +140,27 @@ async function stop() {
 async function rpc(method, params) {
   const { stdout } = await run(
     process.execPath,
-    [cliPath, "gateway", "call", method, "--params", JSON.stringify(params), "--json"],
-    { env },
+    [
+      "--input-type=module",
+      "-e",
+      `
+      import { GatewayClient } from "openclaw/plugin-sdk/gateway-runtime";
+      const [url,method,args]=process.argv.slice(1);
+      const result = await new Promise((resolve,reject)=>{
+        const client=new GatewayClient({url,token:process.env.OPENCLAW_GATEWAY_TOKEN,
+          clientName:"cli",mode:"cli",scopes:["operator.admin","operator.read","operator.write"],
+          onHelloOk:()=>client.request(method,JSON.parse(args)).then(resolve,reject).finally(()=>client.stop()),
+          onConnectError:error=>{client.stop();reject(error);}
+        });
+        client.start();
+      });
+      console.log(JSON.stringify(result));
+    `,
+      `ws://127.0.0.1:${port}`,
+      method,
+      JSON.stringify(params),
+    ],
+    { env, cwd: path.dirname(cliPath) },
   );
   if (fixtureError) throw fixtureError;
   return JSON.parse(stdout);
@@ -230,6 +249,7 @@ try {
   assert.equal(await fs.readFile(file, "utf8"), "approved");
   await stop();
   await start();
+  assert.equal((await snapshot()).execution_admitted, true);
   assert.deepEqual((await action("approve", review)).result, approved);
   const duplicate = await send(approved.execution_id, "Execute the approved proposal.");
   assert.equal(duplicate.status, "ok");
