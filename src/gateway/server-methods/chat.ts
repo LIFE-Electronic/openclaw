@@ -2650,8 +2650,7 @@ export const chatHandlers: GatewayRequestHandlers = {
         return;
       }
       if (
-        (await claimPluginSessionExecution({ cfg, sessionKey, entry, runId: clientRunId })) ===
-        "duplicate"
+        (await claimPluginSessionExecution({ cfg, sessionKey, runId: clientRunId })) === "duplicate"
       ) {
         activeRunAbort.cleanup();
         respond(true, { runId: clientRunId, status: "ok" }, undefined, {

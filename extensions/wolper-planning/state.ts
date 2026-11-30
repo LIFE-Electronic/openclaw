@@ -15,6 +15,8 @@ export type PlanAction = {
   plan_id: string | null;
 };
 
+export const executionKeyPrefix = "wolper-plan-";
+
 export function initialPlan(): PlanState {
   return {
     version: 1,
@@ -82,7 +84,7 @@ export function changePlan(state: PlanState, input: PlanAction, newId: () => str
           ...state,
           phase: "approved",
           revision,
-          execution_id: `wolper-plan-${state.plan_id}-${revision}`,
+          execution_id: `${executionKeyPrefix}${state.plan_id}-${revision}`,
         };
       }
       break;

@@ -264,12 +264,22 @@ try {
   const duplicate = await send(approved.execution_id, "Execute the approved proposal.");
   assert.equal(duplicate.status, "ok");
   assert.equal(round, 6);
+  // A delayed dispatch for the old approval cannot run after another proposal starts.
+  assert.equal((await action("enter", approved)).result.phase, "planning");
+  await stop();
+  await start();
+  await assert.rejects(
+    send(approved.execution_id, "Execute the old proposal."),
+    /approved execution has changed/i,
+  );
+  assert.equal(round, 6);
   console.log(
     JSON.stringify({
       ok: true,
       read: true,
       writeBlocked: true,
       reviewAfterRestart: true,
+      supersededRejected: true,
       executions: 1,
     }),
   );

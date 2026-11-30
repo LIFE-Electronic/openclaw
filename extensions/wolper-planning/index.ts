@@ -9,6 +9,7 @@ import { Type } from "typebox";
 import {
   blocksPlanningTool,
   changePlan,
+  executionKeyPrefix,
   initialPlan,
   isPlanning,
   PlanConflict,
@@ -91,7 +92,10 @@ export default definePluginEntry({
           : plan;
       },
       requiresManagedTools: (state) => isPlanning(decode(state)),
-      executionKey: (state) => decode(state).execution_id ?? undefined,
+      approvedExecution: {
+        keyPrefix: executionKeyPrefix,
+        currentKey: (state) => decode(state).execution_id ?? undefined,
+      },
     });
     api.session.controls.registerSessionAction({
       id: "status",

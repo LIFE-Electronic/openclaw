@@ -43,8 +43,11 @@ export type PluginSessionExtensionRegistration = {
   projectAbsent?: boolean;
   /** True while a session requires the host to enforce policy on every tool call. */
   requiresManagedTools?: (state: PluginJsonValue) => boolean;
-  /** An owner-approved chat.send key whose first admission must survive a gateway restart. */
-  executionKey?: (state: PluginJsonValue) => string | undefined;
+  /** Reserve a chat.send key prefix so only the currently approved execution can be admitted. */
+  approvedExecution?: {
+    keyPrefix: string;
+    currentKey: (state: PluginJsonValue) => string | undefined;
+  };
   project?: (ctx: PluginSessionExtensionProjectionContext) => PluginJsonValue | undefined;
   cleanup?: (ctx: { reason: PluginHostCleanupReason; sessionKey?: string }) => void | Promise<void>;
   /**

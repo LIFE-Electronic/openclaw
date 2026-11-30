@@ -1101,7 +1101,10 @@ describe("host-hook fixture plugin contract", () => {
         api.registerSessionExtension({
           namespace: "review",
           description: "Reviewed execution",
-          executionKey: (state) => (typeof state === "string" ? state : undefined),
+          approvedExecution: {
+            keyPrefix: "approved-",
+            currentKey: (state) => (typeof state === "string" ? state : undefined),
+          },
         });
       },
     });
@@ -1119,7 +1122,6 @@ describe("host-hook fixture plugin contract", () => {
       const args = {
         cfg: { ...config, session: { ...config.session, store: storePath } },
         sessionKey: key,
-        entry,
         runId: "approved-turn",
       };
       expect(
@@ -1127,13 +1129,19 @@ describe("host-hook fixture plugin contract", () => {
           await Promise.all([claimPluginSessionExecution(args), claimPluginSessionExecution(args)])
         ).sort(),
       ).toEqual(["duplicate", "new"]);
-      expect(
-        await claimPluginSessionExecution({
-          ...args,
-          entry: JSON.parse(await fs.readFile(storePath, "utf8"))[key],
-        }),
-      ).toBe("duplicate");
+      expect(await claimPluginSessionExecution(args)).toBe("duplicate");
       expect(await claimPluginSessionExecution({ ...args, runId: "ordinary-turn" })).toBe("new");
+
+      // A delayed dispatch for a superseded proposal must never become an ordinary chat turn.
+      await updateSessionStore(storePath, (store) => {
+        store[key].pluginExtensions = { "execution-owner": { review: "approved-next" } };
+      });
+      await expect(claimPluginSessionExecution(args)).rejects.toThrow(
+        "The approved execution has changed.",
+      );
+      await expect(claimPluginSessionExecution({ ...args, runId: "approved-next" })).resolves.toBe(
+        "new",
+      );
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

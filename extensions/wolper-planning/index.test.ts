@@ -83,8 +83,9 @@ describe("bundled planning plugin", () => {
       declared.project({ ...ctx, state: approved, admittedExecutionKey: approved.execution_id })
         .execution_admitted,
     ).toBe(true);
-    expect(declared.executionKey(approved)).toBe(approved.execution_id);
-    expect(declared.executionKey(draft)).toBeUndefined();
+    expect(approved.execution_id.startsWith(declared.approvedExecution.keyPrefix)).toBe(true);
+    expect(declared.approvedExecution.currentKey(approved)).toBe(approved.execution_id);
+    expect(declared.approvedExecution.currentKey(draft)).toBeUndefined();
     expect((await action("approve", revision, draft.plan_id)).result).toEqual(approved);
     expect(env.entry.pluginExtensions?.unrelated).toEqual({ existing: true });
     api.runContext.getRunContext.mockReturnValue(true);

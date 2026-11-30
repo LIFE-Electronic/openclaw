@@ -422,12 +422,12 @@ export function getPluginSessionExtensionSync<T extends PluginJsonValue = Plugin
 export async function claimPluginSessionExecution(params: {
   cfg: OpenClawConfig;
   sessionKey: string;
-  entry?: SessionEntry;
   runId: string;
 }): Promise<"new" | "duplicate"> {
-  const owner = getActivePluginRegistry()?.sessionExtensions?.find(({ pluginId, extension }) => {
-    const value = params.entry?.pluginExtensions?.[pluginId]?.[extension.namespace];
-    return value !== undefined && extension.executionKey?.(value) === params.runId;
+  // A delayed send must still belong to its plugin after the session has moved to a new plan.
+  const owner = getActivePluginRegistry()?.sessionExtensions?.find(({ extension }) => {
+    const prefix = extension.approvedExecution?.keyPrefix;
+    return Boolean(prefix && params.runId.startsWith(prefix));
   });
   if (!owner) return "new";
   const { storePath, storeKey } = loadPluginHostHookSessionEntry(params);
@@ -435,8 +435,13 @@ export async function claimPluginSessionExecution(params: {
     const entry = store[storeKey];
     const state = entry?.pluginExtensions?.[owner.pluginId];
     const value = state?.[owner.extension.namespace];
-    if (!state || value === undefined || owner.extension.executionKey?.(value) !== params.runId)
+    if (
+      !state ||
+      value === undefined ||
+      owner.extension.approvedExecution?.currentKey(value) !== params.runId
+    ) {
       throw new Error("The approved execution has changed.");
+    }
     const receipt = owner.extension.namespace + ".admitted";
     if (state[receipt] === params.runId) return "duplicate";
     state[receipt] = params.runId;
