@@ -766,6 +766,39 @@ describe("downgradeOpenAIReasoningBlocks", () => {
     ]);
   });
 
+  it("omits a redacted Responses item from replay while preserving the conversation and tool pairing", () => {
+    const thinking = (id: string, encrypted_content: string) => ({
+      type: "thinking",
+      thinking: "",
+      thinkingSignature: JSON.stringify({ type: "reasoning", id, encrypted_content }),
+    });
+    const good = thinking("rs_good", "gAAAAA-a-valid-token");
+    const broken = thinking("rs_damaged", "gAAAAA-prefix…tail");
+    const text = { type: "text", text: "Earlier answer" };
+    const tool = { type: "toolCall", id: "call_one|fc_one", name: "clock", arguments: {} };
+    const result = {
+      role: "toolResult",
+      toolCallId: tool.id,
+      content: [{ type: "text", text: "Monday" }],
+    };
+    const input = [
+      { role: "assistant", content: [good, text] },
+      { role: "assistant", content: [broken, text] },
+      { role: "assistant", content: [broken, tool] },
+      result,
+      { role: "user", content: "Continue" },
+    ] as unknown as Parameters<typeof downgradeOpenAIReasoningBlocks>[0];
+    const replay = downgradeOpenAIFunctionCallReasoningPairs(downgradeOpenAIReasoningBlocks(input));
+    expect(replay).toEqual([
+      input[0],
+      { role: "assistant", content: [text] },
+      { role: "assistant", content: [{ ...tool, id: "call_one" }] },
+      { ...result, toolCallId: "call_one" },
+      input[4],
+    ]);
+    expect(input[1]).toEqual({ role: "assistant", content: [broken, text] });
+  });
+
   it("drops object-form orphaned signatures", () => {
     const input = [
       {
