@@ -1,0 +1,188 @@
+import { randomUUID } from "node:crypto";
+import { definePluginEntry, jsonResult } from "openclaw/plugin-sdk/core";
+import {
+  getSessionEntry,
+  patchSessionEntry,
+  type SessionEntry,
+} from "openclaw/plugin-sdk/session-store-runtime";
+import { Type } from "typebox";
+import {
+  blocksPlanningTool,
+  changePlan,
+  initialPlan,
+  isPlanning,
+  PlanConflict,
+  submitPlan,
+  type PlanAction,
+  type PlanState,
+} from "./state.js";
+
+const id = "wolper-planning";
+const namespace = "plan";
+
+/** Corrupt or newer persisted policy must fail closed instead of granting tools. */
+function decode(value: unknown): PlanState {
+  if (value === undefined) return initialPlan();
+  const state = value as Partial<PlanState> | null;
+  if (
+    !state ||
+    state.version !== 1 ||
+    !["off", "planning", "review", "approved"].includes(state.phase ?? "") ||
+    !Number.isSafeInteger(state.revision) ||
+    !Array.isArray(state.steps)
+  )
+    throw new Error("Invalid persisted Plan mode state");
+  return state as PlanState;
+}
+
+function read(entry?: SessionEntry): PlanState {
+  return decode(entry?.pluginExtensions?.[id]?.[namespace]);
+}
+
+async function change(
+  sessionKey: string,
+  update: (state: PlanState) => PlanState,
+): Promise<PlanState> {
+  const result = await patchSessionEntry({
+    sessionKey,
+    preserveActivity: true,
+    update(entry) {
+      if (entry.acp || (entry.agentHarnessId && entry.agentHarnessId !== "openclaw")) {
+        throw new PlanConflict("This session uses a runtime with independently managed tools.");
+      }
+      const before = read(entry);
+      const next = update(before);
+      if (next === before) return null;
+      return {
+        pluginExtensions: {
+          ...entry.pluginExtensions,
+          [id]: { ...entry.pluginExtensions?.[id], [namespace]: next },
+        },
+      };
+    },
+  });
+  if (!result) throw new PlanConflict("This chat session is unavailable.");
+  return read(result);
+}
+
+export default definePluginEntry({
+  id,
+  name: "BlueHouse Plan mode",
+  description: "Research a task and review a revision before execution.",
+  register(api) {
+    api.registerCommand({
+      name: "plan",
+      description: "Plan a task in BlueHouse",
+      acceptsArgs: false,
+      handler: () => ({
+        text: "Open this chat in BlueHouse to enter Plan mode and review the proposed work.",
+      }),
+    });
+    api.session.state.registerSessionExtension({
+      namespace,
+      description: "Current proposal and decision",
+      projectAbsent: true,
+      project: ({ state }) => decode(state),
+      requiresManagedTools: (state) => isPlanning(decode(state)),
+      executionKey: (state) => decode(state).execution_id ?? undefined,
+    });
+    api.session.controls.registerSessionAction({
+      id: "transition",
+      description: "Change the owner's planning decision",
+      requiresIdleSession: true,
+      changesSession: true,
+      requiredScopes: ["operator.write"],
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["action", "revision", "plan_id"],
+        properties: {
+          action: { enum: ["enter", "revise", "cancel", "approve"] },
+          revision: { type: "integer", minimum: 0 },
+          plan_id: { type: ["string", "null"], maxLength: 128 },
+        },
+      },
+      async handler({ sessionKey, payload, sessionBusy }) {
+        if (!sessionKey)
+          return { ok: false, error: "A session key is required.", code: "CONFLICT" };
+        try {
+          const next = await change(sessionKey, (state) => {
+            const result = changePlan(state, payload as PlanAction, randomUUID);
+            if (sessionBusy && result !== state)
+              throw new PlanConflict("Wait for the current run to finish.");
+            return result;
+          });
+          api.logger.info(
+            `planning decision session=${sessionKey} phase=${next.phase} revision=${next.revision}`,
+          );
+          return { result: next };
+        } catch (error) {
+          if (error instanceof PlanConflict)
+            return { ok: false, code: "CONFLICT", error: error.message };
+          throw error;
+        }
+      },
+    });
+    api.on("before_prompt_build", (_event, ctx) => {
+      if (!ctx.sessionKey || !isPlanning(read(getSessionEntry({ sessionKey: ctx.sessionKey }))))
+        return;
+      if (ctx.runId) api.runContext.setRunContext({ runId: ctx.runId, namespace, value: true });
+      return {
+        prependSystemContext:
+          "Plan mode is active. Research the request using read-only tools. Ask for clarification if needed. When ready, call submit_plan with the proposed work and ordered steps. End your turn after submitting. Only the user can approve execution in BlueHouse.",
+      };
+    });
+    api.registerTrustedToolPolicy({
+      id: "planning-tools",
+      description: "Restrict planning turns to inspected research tools.",
+      evaluate(event, ctx) {
+        if (!ctx.sessionKey) return;
+        const state = read(getSessionEntry({ sessionKey: ctx.sessionKey }));
+        const protectedRun = Boolean(
+          ctx.runId && api.runContext.getRunContext({ runId: ctx.runId, namespace }),
+        );
+        if (blocksPlanningTool(state, event.toolName, protectedRun)) {
+          return {
+            block: true,
+            blockReason:
+              "Plan mode permits research only. The user must approve the proposal before execution.",
+          };
+        }
+        return undefined;
+      },
+    });
+    api.registerTool(
+      (ctx) => {
+        const sessionKey = ctx.sessionKey;
+        if (!sessionKey) return null;
+        const state = read(getSessionEntry({ sessionKey }));
+        if (!isPlanning(state)) return null;
+        return {
+          name: "submit_plan",
+          label: "Submit plan",
+          description: "Submit a proposed approach and ordered steps for the user's review.",
+          parameters: Type.Object({
+            proposal: Type.String({ minLength: 1, maxLength: 12000 }),
+            steps: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), {
+              minItems: 1,
+              maxItems: 32,
+            }),
+          }),
+          async execute(_callId, params) {
+            const { proposal, steps } = params as { proposal: string; steps: string[] };
+            const next = await change(sessionKey, (current) =>
+              submitPlan(current, state.revision, proposal, steps),
+            );
+            api.logger.info(`planning proposal session=${sessionKey} revision=${next.revision}`);
+            return jsonResult({
+              phase: next.phase,
+              revision: next.revision,
+              message: "Proposal submitted. End this turn and wait for the user's decision.",
+            });
+          },
+        };
+      },
+      { name: "submit_plan" },
+    );
+  },
+});

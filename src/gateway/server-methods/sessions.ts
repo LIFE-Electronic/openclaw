@@ -303,7 +303,7 @@ function shouldAttachPendingMessageSeq(params: { payload: unknown; cached?: bool
   return status === "started";
 }
 
-function emitSessionsChanged(
+export function emitSessionsChanged(
   context: Pick<
     GatewayRequestContext,
     "broadcastToConnIds" | "chatAbortControllers" | "getSessionEventSubscriberConnIds"
@@ -715,7 +715,7 @@ function collectTrackedActiveSessionRunKeys(
   return keys;
 }
 
-function hasTrackedActiveSessionRun(params: {
+export function hasTrackedActiveSessionRun(params: {
   context: Partial<Pick<GatewayRequestContext, "chatAbortControllers">>;
   requestedKey: string;
   canonicalKey: string;

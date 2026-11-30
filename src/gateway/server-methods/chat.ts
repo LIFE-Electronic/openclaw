@@ -64,6 +64,7 @@ import {
 import { createChannelMessageReplyPipeline } from "../../plugin-sdk/channel-outbound.js";
 import type { ChannelRouteRef } from "../../plugin-sdk/channel-route.js";
 import { isPluginOwnedSessionBindingRecord } from "../../plugins/conversation-binding.js";
+import { claimPluginSessionExecution } from "../../plugins/host-hook-state.js";
 import {
   INTER_SESSION_PROMPT_PREFIX_BASE,
   normalizeInputProvenance,
@@ -2643,6 +2644,17 @@ export const chatHandlers: GatewayRequestHandlers = {
       });
       if (!activeRunAbort.registered) {
         respond(true, { runId: clientRunId, status: "in_flight" as const }, undefined, {
+          cached: true,
+          runId: clientRunId,
+        });
+        return;
+      }
+      if (
+        (await claimPluginSessionExecution({ cfg, sessionKey, entry, runId: clientRunId })) ===
+        "duplicate"
+      ) {
+        activeRunAbort.cleanup();
+        respond(true, { runId: clientRunId, status: "ok" }, undefined, {
           cached: true,
           runId: clientRunId,
         });

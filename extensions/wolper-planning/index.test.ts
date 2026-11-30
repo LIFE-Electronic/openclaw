@@ -1,0 +1,89 @@
+import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
+import type { SessionEntry } from "openclaw/plugin-sdk/session-store-runtime";
+import { describe, it, expect, vi } from "vitest";
+import plugin from "./index.js";
+
+const env = vi.hoisted(() => ({ entry: undefined as SessionEntry | undefined }));
+vi.mock("openclaw/plugin-sdk/session-store-runtime", () => ({
+  getSessionEntry: () => env.entry,
+  patchSessionEntry: async ({
+    update,
+  }: {
+    update: (entry: SessionEntry) => Partial<SessionEntry> | null;
+  }) => {
+    if (!env.entry) return null;
+    Object.assign(env.entry, await update(env.entry));
+    return structuredClone(env.entry);
+  },
+}));
+
+describe("bundled planning plugin", () => {
+  it("persists one proposal and keeps the same running turn restricted after approval", async () => {
+    env.entry = {
+      sessionId: "session-1",
+      updatedAt: 1,
+      pluginExtensions: { unrelated: { existing: true } },
+    };
+    const api = {
+      session: {
+        state: { registerSessionExtension: vi.fn() },
+        controls: { registerSessionAction: vi.fn() },
+      },
+      registerTrustedToolPolicy: vi.fn(),
+      registerTool: vi.fn(),
+      registerCommand: vi.fn(),
+      on: vi.fn(),
+      logger: { info: vi.fn() },
+      runContext: { setRunContext: vi.fn(), getRunContext: vi.fn() },
+    };
+    plugin.register(api as unknown as OpenClawPluginApi);
+    expect(api.registerCommand.mock.calls[0][0].name).toBe("plan");
+    const ctx = { sessionKey: "agent:main:planning", runId: "turn" };
+    const transition = api.session.controls.registerSessionAction.mock.calls.find(
+      ([a]) => a.id === "transition",
+    )![0].handler;
+    const action = (name: string, rev: number, id: string | null) =>
+      transition({ ...ctx, payload: { action: name, revision: rev, plan_id: id } });
+    const draft = (await action("enter", 0, null)).result;
+    const hook = api.on.mock.calls.find(([name]) => name === "before_prompt_build")![1];
+    expect(hook({}, ctx).prependSystemContext).toContain("submit_plan");
+    expect(api.runContext.setRunContext).toHaveBeenCalled();
+    const guard = api.registerTrustedToolPolicy.mock.calls[0][0].evaluate;
+    expect(guard({ toolName: "write" }, ctx)?.block).toBe(true);
+    expect(guard({ toolName: "read" }, ctx)).toBeUndefined();
+    const tool = api.registerTool.mock.calls[0][0](ctx);
+    await tool.execute("call", { proposal: "Change a file", steps: ["Read", "Write"] });
+    const revision = draft.revision + 1;
+    expect(
+      (
+        await transition({
+          ...ctx,
+          sessionBusy: true,
+          payload: { action: "approve", revision, plan_id: draft.plan_id },
+        })
+      ).ok,
+    ).toBe(false);
+    const approved = (await action("approve", revision, draft.plan_id)).result;
+    expect(
+      (
+        await transition({
+          ...ctx,
+          sessionBusy: true,
+          payload: { action: "approve", revision, plan_id: draft.plan_id },
+        })
+      ).result,
+    ).toEqual(approved);
+    expect(approved.phase).toBe("approved");
+    const declared = api.session.state.registerSessionExtension.mock.calls[0][0];
+    expect(declared.executionKey(approved)).toBe(approved.execution_id);
+    expect(declared.executionKey(draft)).toBeUndefined();
+    expect((await action("approve", revision, draft.plan_id)).result).toEqual(approved);
+    expect(env.entry.pluginExtensions?.unrelated).toEqual({ existing: true });
+    api.runContext.getRunContext.mockReturnValue(true);
+    expect(guard({ toolName: "write" }, ctx)?.block).toBe(true);
+    api.runContext.getRunContext.mockReturnValue(undefined);
+    expect(guard({ toolName: "write" }, { ...ctx, runId: "execution" })).toBeUndefined();
+    expect(api.registerTool.mock.calls[0][0](ctx)).toBeNull();
+    expect((await action("cancel", revision, draft.plan_id)).ok).toBe(false);
+  });
+});

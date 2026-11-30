@@ -417,6 +417,52 @@ export function getPluginSessionExtensionSync<T extends PluginJsonValue = Plugin
   return value as T | undefined;
 }
 
+/** Reserve a plugin-approved execution before its first side effect. Gateway's in-memory
+ * dedupe alone cannot protect a retried owner approval after a container restart. */
+export async function claimPluginSessionExecution(params: {
+  cfg: OpenClawConfig;
+  sessionKey: string;
+  entry?: SessionEntry;
+  runId: string;
+}): Promise<"new" | "duplicate"> {
+  const owner = getActivePluginRegistry()?.sessionExtensions?.find(({ pluginId, extension }) => {
+    const value = params.entry?.pluginExtensions?.[pluginId]?.[extension.namespace];
+    return value !== undefined && extension.executionKey?.(value) === params.runId;
+  });
+  if (!owner) return "new";
+  const { storePath, storeKey } = loadPluginHostHookSessionEntry(params);
+  return updateSessionStore(storePath, (store) => {
+    const entry = store[storeKey];
+    const state = entry?.pluginExtensions?.[owner.pluginId];
+    const value = state?.[owner.extension.namespace];
+    if (!state || value === undefined || owner.extension.executionKey?.(value) !== params.runId)
+      throw new Error("The approved execution has changed.");
+    const receipt = owner.extension.namespace + ".admitted";
+    if (state[receipt] === params.runId) return "duplicate";
+    state[receipt] = params.runId;
+    return "new";
+  });
+}
+
+/** External harnesses do not call the host's before-tool policy. */
+export function sessionRequiresManagedTools(params: {
+  config?: OpenClawConfig;
+  sessionKey?: string;
+  entry?: SessionEntry;
+}): boolean {
+  const extensions = getActivePluginRegistry()?.sessionExtensions;
+  if (!params.sessionKey || !extensions?.some(({ extension }) => extension.requiresManagedTools))
+    return false;
+  const entry =
+    params.entry ??
+    loadPluginHostHookSessionEntry({ cfg: params.config ?? {}, sessionKey: params.sessionKey })
+      .entry;
+  return extensions.some(({ pluginId, extension }) => {
+    const value = entry?.pluginExtensions?.[pluginId]?.[extension.namespace];
+    return value !== undefined && extension.requiresManagedTools?.(value) === true;
+  });
+}
+
 export function getPluginSessionExtensionStateSync(params: {
   cfg: OpenClawConfig;
   pluginId: string;
@@ -600,7 +646,7 @@ function collectPluginSessionExtensionProjections(params: {
     const state = params.entry.pluginExtensions?.[registration.pluginId]?.[
       registration.extension.namespace
     ] as PluginJsonValue | undefined;
-    if (state === undefined) {
+    if (state === undefined && !registration.extension.projectAbsent) {
       continue;
     }
     const projected = projectSessionExtensionValue({
@@ -651,7 +697,7 @@ function projectSessionExtensionValue(params: {
   }) => PluginJsonValue | undefined;
   sessionKey: string;
   sessionId?: string;
-  state: PluginJsonValue;
+  state: PluginJsonValue | undefined;
 }): PluginJsonValue | undefined | PromiseLike<unknown> | typeof PROJECTION_FAILED {
   try {
     return params.project

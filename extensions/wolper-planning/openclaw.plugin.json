@@ -1,0 +1,5 @@
+{
+  "id":"wolper-planning","name":"BlueHouse Plan mode","description":"Research tasks and approve a plan before execution.",
+  "activation":{"onStartup":true},"enabledByDefault":true,"contracts":{"tools":["submit_plan"]},
+  "configSchema":{"type":"object","additionalProperties":false,"properties":{}}
+}

@@ -29,11 +29,13 @@ import {
   setPluginRunContext,
 } from "../host-hook-runtime.js";
 import {
+  claimPluginSessionExecution,
   drainPluginNextTurnInjections,
   enqueuePluginNextTurnInjection,
   patchPluginSessionExtension,
   projectPluginSessionExtensions,
   projectPluginSessionExtensionsSync,
+  sessionRequiresManagedTools,
 } from "../host-hook-state.js";
 import { buildPluginAgentTurnPrepareContext, isPluginJsonValue } from "../host-hooks.js";
 import { createEmptyPluginRegistry } from "../registry-empty.js";
@@ -725,6 +727,54 @@ describe("host-hook fixture plugin contract", () => {
     ]);
   });
 
+  it("advertises an installed capability on a session without stored plugin state", () => {
+    const { config, registry } = createPluginRegistryFixture();
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({ id: "capability", name: "Capability" }),
+      register(api) {
+        api.registerSessionExtension({
+          namespace: "feature",
+          description: "Optional feature",
+          projectAbsent: true,
+          project: ({ state }) => state ?? { phase: "off" },
+          requiresManagedTools: (value) => value === "protected",
+        });
+        api.registerSessionExtension({
+          namespace: "other",
+          description: "Ordinary state",
+          project: () => true,
+        });
+      },
+    });
+    setActivePluginRegistry(registry.registry);
+    expect(
+      sessionRequiresManagedTools({
+        config,
+        sessionKey: "agent:main:main",
+        entry: {
+          sessionId: "1",
+          updatedAt: 1,
+          pluginExtensions: { capability: { feature: "protected" } },
+        },
+      }),
+    ).toBe(true);
+    expect(
+      sessionRequiresManagedTools({
+        config,
+        sessionKey: "agent:main:main",
+        entry: { sessionId: "1", updatedAt: 1 },
+      }),
+    ).toBe(false);
+    expect(
+      projectPluginSessionExtensionsSync({
+        sessionKey: "agent:main:main",
+        entry: { sessionId: "1", updatedAt: 1 },
+      }),
+    ).toEqual([{ pluginId: "capability", namespace: "feature", value: { phase: "off" } }]);
+  });
+
   it("projects sync session extension projectors into gateway rows without exposing raw state", () => {
     const { config, registry } = createPluginRegistryFixture();
     registerTestPlugin({
@@ -1029,6 +1079,54 @@ describe("host-hook fixture plugin contract", () => {
         value: { state: "visible" },
       },
     ]);
+  });
+
+  it("reserves an approved execution exactly once under concurrent and restarted requests", async () => {
+    const { config, registry } = createPluginRegistryFixture();
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({ id: "execution-owner", name: "Execution owner" }),
+      register(api) {
+        api.registerSessionExtension({
+          namespace: "review",
+          description: "Reviewed execution",
+          executionKey: (state) => (typeof state === "string" ? state : undefined),
+        });
+      },
+    });
+    setActivePluginRegistry(registry.registry);
+    const dir = await fs.mkdtemp(path.join(resolvePreferredOpenClawTmpDir(), "openclaw-approval-"));
+    const storePath = path.join(dir, "sessions.json");
+    const key = "agent:main:main";
+    const entry: SessionEntry = {
+      sessionId: "session1",
+      updatedAt: Date.now(),
+      pluginExtensions: { "execution-owner": { review: "approved-turn" } },
+    };
+    try {
+      await fs.writeFile(storePath, JSON.stringify({ [key]: entry }));
+      const args = {
+        cfg: { ...config, session: { ...config.session, store: storePath } },
+        sessionKey: key,
+        entry,
+        runId: "approved-turn",
+      };
+      expect(
+        (
+          await Promise.all([claimPluginSessionExecution(args), claimPluginSessionExecution(args)])
+        ).sort(),
+      ).toEqual(["duplicate", "new"]);
+      expect(
+        await claimPluginSessionExecution({
+          ...args,
+          entry: JSON.parse(await fs.readFile(storePath, "utf8"))[key],
+        }),
+      ).toBe("duplicate");
+      expect(await claimPluginSessionExecution({ ...args, runId: "ordinary-turn" })).toBe("new");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("requires explicit unset to remove plugin session extension state", async () => {
