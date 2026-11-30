@@ -169,10 +169,9 @@ try {
   }
   await turn(1);
   await turn(2);
-  const dir = path.join(root, "agents/main/sessions");
-  const names = (await fs.readdir(dir)).filter((name) => name.endsWith(".jsonl"));
-  assert.equal(names.length, 1);
-  const file = path.join(dir, names[0]);
+  // The sessions directory also contains maintenance records. Only the
+  // transcript of the session explicitly selected by the CLI belongs to this fixture.
+  const file = path.join(root, "agents/main/sessions", session + ".jsonl");
   const rows = (await fs.readFile(file, "utf8"))
     .trimEnd()
     .split("\n")
