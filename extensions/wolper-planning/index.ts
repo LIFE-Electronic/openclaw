@@ -82,7 +82,12 @@ export default definePluginEntry({
       namespace,
       description: "Current proposal and decision",
       projectAbsent: true,
-      project: ({ state }) => decode(state),
+      project: ({ state, admittedExecutionKey }) => {
+        const plan = decode(state);
+        return plan.phase === "approved"
+          ? { ...plan, execution_admitted: plan.execution_id === admittedExecutionKey }
+          : plan;
+      },
       requiresManagedTools: (state) => isPlanning(decode(state)),
       executionKey: (state) => decode(state).execution_id ?? undefined,
     });
@@ -124,9 +129,15 @@ export default definePluginEntry({
       },
     });
     api.on("before_prompt_build", (_event, ctx) => {
-      if (!ctx.sessionKey || !isPlanning(read(getSessionEntry({ sessionKey: ctx.sessionKey }))))
-        return;
+      if (!ctx.sessionKey) return;
+      const current = read(getSessionEntry({ sessionKey: ctx.sessionKey }));
+      if (!isPlanning(current)) return;
       if (ctx.runId) api.runContext.setRunContext({ runId: ctx.runId, namespace, value: true });
+      if (current.phase === "review")
+        return {
+          prependSystemContext:
+            "A submitted proposal is awaiting the owner's decision. Answer questions using read-only tools. The owner can request changes, cancel or approve in BlueHouse.",
+        };
       return {
         prependSystemContext:
           "Plan mode is active. Research the request using read-only tools. Ask for clarification if needed. When ready, call submit_plan with the proposed work and ordered steps. End your turn after submitting. Only the user can approve execution in BlueHouse.",
@@ -156,7 +167,7 @@ export default definePluginEntry({
         const sessionKey = ctx.sessionKey;
         if (!sessionKey) return null;
         const state = read(getSessionEntry({ sessionKey }));
-        if (!isPlanning(state)) return null;
+        if (state.phase !== "planning") return null;
         return {
           name: "submit_plan",
           label: "Submit plan",

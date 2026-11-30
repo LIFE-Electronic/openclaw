@@ -72,6 +72,7 @@ function buildGatewaySessionSnapshot(params: {
     contextTokens: sessionRow.contextTokens,
     estimatedCostUsd: sessionRow.estimatedCostUsd,
     responseUsage: sessionRow.responseUsage,
+    pluginExtensions: sessionRow.pluginExtensions,
     modelProvider: sessionRow.modelProvider,
     model: sessionRow.model,
     status: sessionRow.status,

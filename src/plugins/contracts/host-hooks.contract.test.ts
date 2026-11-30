@@ -11,7 +11,7 @@ import {
 } from "../../../packages/gateway-protocol/src/index.js";
 import { loadSessionStore, updateSessionStore, type SessionEntry } from "../../config/sessions.js";
 import { APPROVALS_SCOPE, READ_SCOPE, WRITE_SCOPE } from "../../gateway/operator-scopes.js";
-import { buildGatewaySessionRow } from "../../gateway/session-utils.js";
+import { buildGatewaySessionRow, listSessionsFromStoreAsync } from "../../gateway/session-utils.js";
 import { withTempConfig } from "../../gateway/test-temp-config.js";
 import { emitAgentEvent, resetAgentEventsForTest } from "../../infra/agent-events.js";
 import { resolvePreferredOpenClawTmpDir } from "../../infra/tmp-openclaw-dir.js";
@@ -727,7 +727,7 @@ describe("host-hook fixture plugin contract", () => {
     ]);
   });
 
-  it("advertises an installed capability on a session without stored plugin state", () => {
+  it("advertises an installed capability on a session without stored plugin state", async () => {
     const { config, registry } = createPluginRegistryFixture();
     registerTestPlugin({
       registry,
@@ -767,6 +767,16 @@ describe("host-hook fixture plugin contract", () => {
         entry: { sessionId: "1", updatedAt: 1 },
       }),
     ).toBe(false);
+    const key = "agent:main:main";
+    const list = (search?: string) =>
+      listSessionsFromStoreAsync({
+        cfg: config,
+        storePath: "/tmp/sessions.json",
+        store: { [key]: { sessionId: "1", updatedAt: 1 } },
+        opts: { search },
+      });
+    expect((await list(key)).sessions[0].pluginExtensions?.[0].value).toEqual({ phase: "off" });
+    expect((await list()).sessions[0].pluginExtensions).toBeUndefined();
     expect(
       projectPluginSessionExtensionsSync({
         sessionKey: "agent:main:main",

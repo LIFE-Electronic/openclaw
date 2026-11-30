@@ -75,6 +75,11 @@ describe("bundled planning plugin", () => {
     ).toEqual(approved);
     expect(approved.phase).toBe("approved");
     const declared = api.session.state.registerSessionExtension.mock.calls[0][0];
+    expect(declared.project({ ...ctx, state: approved }).execution_admitted).toBe(false);
+    expect(
+      declared.project({ ...ctx, state: approved, admittedExecutionKey: approved.execution_id })
+        .execution_admitted,
+    ).toBe(true);
     expect(declared.executionKey(approved)).toBe(approved.execution_id);
     expect(declared.executionKey(draft)).toBeUndefined();
     expect((await action("approve", revision, draft.plan_id)).result).toEqual(approved);

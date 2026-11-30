@@ -653,6 +653,10 @@ function collectPluginSessionExtensionProjections(params: {
       pluginId: registration.pluginId,
       namespace: registration.extension.namespace,
       project: registration.extension.project,
+      admittedExecutionKey:
+        params.entry.pluginExtensions?.[registration.pluginId]?.[
+          registration.extension.namespace + ".admitted"
+        ],
       sessionKey: params.sessionKey,
       sessionId: params.entry.sessionId,
       state,
@@ -688,9 +692,11 @@ function discardUnexpectedPromiseProjection(value: PromiseLike<unknown>): void {
 }
 
 function projectSessionExtensionValue(params: {
+  admittedExecutionKey?: PluginJsonValue;
   pluginId: string;
   namespace: string;
   project?: (ctx: {
+    admittedExecutionKey?: string;
     sessionKey: string;
     sessionId?: string;
     state: PluginJsonValue | undefined;
@@ -702,6 +708,9 @@ function projectSessionExtensionValue(params: {
   try {
     return params.project
       ? (params.project({
+          ...(typeof params.admittedExecutionKey === "string"
+            ? { admittedExecutionKey: params.admittedExecutionKey }
+            : {}),
           sessionKey: params.sessionKey,
           sessionId: params.sessionId,
           state: params.state,

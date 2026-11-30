@@ -1789,6 +1789,7 @@ export function buildGatewaySessionRow(params: {
   rowContext?: SessionListRowContext;
   skipTranscriptUsageFallback?: boolean;
   lightweightListRow?: boolean;
+  includePluginExtensions?: boolean;
 }): GatewaySessionRow {
   const { cfg, storePath, store, key, entry } = params;
   const lightweight = params.lightweightListRow === true;
@@ -2025,7 +2026,9 @@ export function buildGatewaySessionRow(params: {
   const thinkingLevels = thinkingMetadata.levels;
   const thinkingDefault = thinkingMetadata.defaultLevel;
   const pluginExtensions =
-    !lightweight && entry ? projectPluginSessionExtensionsSync({ sessionKey: key, entry }) : [];
+    (!lightweight || params.includePluginExtensions) && entry
+      ? projectPluginSessionExtensionsSync({ sessionKey: key, entry })
+      : [];
 
   return {
     key,
@@ -2564,6 +2567,8 @@ export async function listSessionsFromStoreAsync(params: {
       rowContext: getRowContext(),
       skipTranscriptUsageFallback: true,
       lightweightListRow: true,
+      // An exact lookup is a session-detail read, including installed capabilities.
+      includePluginExtensions: opts.search === key,
     });
     if (
       entry?.sessionId &&

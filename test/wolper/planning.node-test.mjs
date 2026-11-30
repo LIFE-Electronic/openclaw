@@ -21,6 +21,9 @@ test("review is durable, revision-bound and repeated approval names one executio
   const draft = action(initialPlan(), "enter");
   const submitted = submitPlan(draft, draft.revision, "Edit the sample file.", ["Inspect", "Edit"]);
   assert.equal(submitted.phase, "review");
+  assert.throws(() =>
+    submitPlan(submitted, submitted.revision, "Unrequested replacement", ["Replace"]),
+  );
   const reopened = JSON.parse(JSON.stringify(submitted));
   const request = { action: "approve", revision: reopened.revision, plan_id: first };
   const approved = changePlan(reopened, request, () => other);

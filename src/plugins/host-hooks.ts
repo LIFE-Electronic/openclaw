@@ -29,6 +29,8 @@ export type {
 export type PluginHostCleanupReason = "disable" | "reset" | "delete" | "restart";
 
 export type PluginSessionExtensionProjectionContext = {
+  /** Durable admission receipt for this extension’s last approved execution. */
+  admittedExecutionKey?: string;
   sessionKey: string;
   sessionId?: string;
   state: PluginJsonValue | undefined;

@@ -97,7 +97,7 @@ export function submitPlan(
   proposal: string,
   steps: string[],
 ): PlanState {
-  if (!isPlanning(state) || state.revision !== expected) {
+  if (state.phase !== "planning" || state.revision !== expected) {
     throw new PlanConflict("The planning revision is no longer active.");
   }
   const cleanSteps = steps.map((step) => step.trim());
