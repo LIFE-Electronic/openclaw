@@ -10,10 +10,33 @@ import type {
 } from "./hook-types.js";
 import { getPluginSessionExtensionStateSync } from "./host-hook-state.js";
 import type { PluginJsonValue } from "./host-hooks.js";
+import { getGatewayPluginRegistry } from "./runtime-state.js";
 import { getActivePluginRegistry } from "./runtime.js";
 
 export function hasTrustedToolPolicies(): boolean {
-  return (getActivePluginRegistry()?.trustedToolPolicies?.length ?? 0) > 0;
+  return Boolean(
+    getGatewayPluginRegistry()?.trustedToolPolicies?.length ||
+    getActivePluginRegistry()?.trustedToolPolicies?.length,
+  );
+}
+
+/** Keep the gateway's mandatory policies and any additional policies owned by the current turn. */
+export function listTrustedToolPolicies() {
+  const active = getActivePluginRegistry();
+  const gateway = getGatewayPluginRegistry();
+  const activePolicies = active?.trustedToolPolicies ?? [];
+  const gatewayPolicies = gateway?.trustedToolPolicies ?? [];
+  if (active === gateway || !gatewayPolicies.length) return activePolicies;
+  if (!activePolicies.length) return gatewayPolicies;
+  return [
+    ...gatewayPolicies,
+    ...activePolicies.filter(
+      (entry) =>
+        !gatewayPolicies.some(
+          (owner) => owner.pluginId === entry.pluginId && owner.policy.id === entry.policy.id,
+        ),
+    ),
+  ];
 }
 
 function normalizeDerivedEventFields(
@@ -56,7 +79,7 @@ export async function runTrustedToolPolicies(
       | undefined;
   },
 ): Promise<PluginHookBeforeToolCallResult | undefined> {
-  const policies = getActivePluginRegistry()?.trustedToolPolicies ?? [];
+  const policies = listTrustedToolPolicies();
   let adjustedParams = event.params;
   let hasAdjustedParams = false;
   let approval: PluginHookBeforeToolCallResult["requireApproval"];

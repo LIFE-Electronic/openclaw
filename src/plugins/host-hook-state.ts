@@ -28,6 +28,7 @@ import {
   type PluginSessionExtensionProjection,
   type PluginSessionExtensionRegistration,
 } from "./host-hooks.js";
+import { getGatewayPluginRegistry } from "./runtime-state.js";
 import { getActivePluginRegistry } from "./runtime.js";
 import { normalizeSessionEntrySlotKey } from "./session-entry-slot-keys.js";
 
@@ -425,7 +426,7 @@ export async function claimPluginSessionExecution(params: {
   runId: string;
 }): Promise<"new" | "duplicate"> {
   // A delayed send must still belong to its plugin after the session has moved to a new plan.
-  const owner = getActivePluginRegistry()?.sessionExtensions?.find(({ extension }) => {
+  const owner = getGatewayPluginRegistry()?.sessionExtensions?.find(({ extension }) => {
     const prefix = extension.approvedExecution?.keyPrefix;
     return Boolean(prefix && params.runId.startsWith(prefix));
   });
@@ -455,7 +456,7 @@ export function sessionRequiresManagedTools(params: {
   sessionKey?: string;
   entry?: SessionEntry;
 }): boolean {
-  const extensions = getActivePluginRegistry()?.sessionExtensions;
+  const extensions = getGatewayPluginRegistry()?.sessionExtensions;
   if (!params.sessionKey || !extensions?.some(({ extension }) => extension.requiresManagedTools))
     return false;
   const entry =
@@ -508,7 +509,7 @@ export async function patchPluginSessionExtension(params: {
     return { ok: false, error: "plugin session extension value is required unless unset is true" };
   }
   const nextPluginValue = params.value as PluginJsonValue;
-  const registry = getActivePluginRegistry();
+  const registry = getGatewayPluginRegistry();
   const registration = (registry?.sessionExtensions ?? []).find(
     (entry) => entry.pluginId === pluginId && entry.extension.namespace === namespace,
   );
@@ -641,7 +642,7 @@ function collectPluginSessionExtensionProjections(params: {
   sessionKey: string;
   entry: SessionEntry;
 }): PluginSessionExtensionProjection[] {
-  const registry = getActivePluginRegistry();
+  const registry = getGatewayPluginRegistry();
   const extensions = registry?.sessionExtensions ?? [];
   if (extensions.length === 0) {
     return [];

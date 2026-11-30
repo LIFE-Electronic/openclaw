@@ -10,7 +10,7 @@ import { isEmbeddedAgentRunActive } from "../../agents/embedded-agent-runner/run
 import { formatErrorMessage } from "../../infra/errors.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
 import { isPluginJsonValue } from "../../plugins/host-hooks.js";
-import { getActivePluginRegistry } from "../../plugins/runtime.js";
+import { getGatewayPluginRegistry } from "../../plugins/runtime-state.js";
 import {
   validateJsonSchemaValue,
   type JsonSchemaValidationError,
@@ -53,7 +53,7 @@ export const pluginHostHookHandlers: GatewayRequestHandlers = {
       );
       return;
     }
-    const descriptors = (getActivePluginRegistry()?.controlUiDescriptors ?? []).map((entry) =>
+    const descriptors = (getGatewayPluginRegistry()?.controlUiDescriptors ?? []).map((entry) =>
       Object.assign({}, entry.descriptor, {
         pluginId: entry.pluginId,
         pluginName: entry.pluginName,
@@ -87,7 +87,7 @@ export const pluginHostHookHandlers: GatewayRequestHandlers = {
       );
       return;
     }
-    const registry = getActivePluginRegistry();
+    const registry = getGatewayPluginRegistry();
     const pluginLoaded = Boolean(
       registry?.plugins.some((plugin) => plugin.id === pluginId && plugin.status === "loaded"),
     );

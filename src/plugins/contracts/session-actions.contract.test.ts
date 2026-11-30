@@ -8,10 +8,19 @@ import { handleGatewayRequest } from "../../gateway/server-methods.js";
 import { pluginHostHookHandlers } from "../../gateway/server-methods/plugin-host-hooks.js";
 import type { GatewayClient, RespondFn } from "../../gateway/server-methods/types.js";
 import { onAgentEvent, resetAgentEventsForTest } from "../../infra/agent-events.js";
+import {
+  projectPluginSessionExtensionsSync,
+  sessionRequiresManagedTools,
+} from "../host-hook-state.js";
 import { createEmptyPluginRegistry } from "../registry-empty.js";
 import { createPluginRegistry } from "../registry.js";
-import { setActivePluginRegistry } from "../runtime.js";
+import {
+  pinActivePluginHttpRouteRegistry,
+  releasePinnedPluginHttpRouteRegistry,
+  setActivePluginRegistry,
+} from "../runtime.js";
 import { createPluginRecord } from "../status.test-helpers.js";
+import { hasTrustedToolPolicies, runTrustedToolPolicies } from "../trusted-tool-policy.js";
 import type { OpenClawPluginApi } from "../types.js";
 
 const MAIN_SESSION_KEY = "agent:main:main";
@@ -145,6 +154,62 @@ function registerActionFixture(params: {
 }
 
 describe("plugin session actions", () => {
+  it("keeps gateway session actions, projections and managed tools when a provider loads a scoped registry", async () => {
+    const { registry } = registerActionFixture({
+      id: "session-capability",
+      register(api) {
+        api.registerSessionExtension({
+          namespace: "workflow",
+          description: "Session capability",
+          requiresManagedTools: (state) => state === "planning",
+        });
+        api.registerSessionAction({
+          id: "status",
+          description: "Current workflow",
+          requiredScopes: [READ_SCOPE],
+          handler: () => ({ result: { phase: "planning" } }),
+        });
+      },
+    });
+    const entry = {
+      sessionId: "fixture",
+      updatedAt: 1,
+      pluginExtensions: { "session-capability": { workflow: "planning" } },
+    };
+    registry.registry.trustedToolPolicies = [
+      {
+        pluginId: "session-capability",
+        source: "fixture",
+        policy: {
+          id: "workspace-policy",
+          description: "Protect workspace",
+          evaluate: () => ({ block: true, blockReason: "read only" }),
+        },
+      },
+    ];
+    setActivePluginRegistry(registry.registry);
+    pinActivePluginHttpRouteRegistry(registry.registry);
+    try {
+      setActivePluginRegistry(createEmptyPluginRegistry());
+      const response = await callRegisteredSessionActionThroughGatewayForTest({
+        pluginId: "session-capability",
+        actionId: "status",
+        scopes: [READ_SCOPE],
+      });
+      expect(response.ok).toBe(true);
+      expect(projectPluginSessionExtensionsSync({ sessionKey: MAIN_SESSION_KEY, entry })).toEqual([
+        { pluginId: "session-capability", namespace: "workflow", value: "planning" },
+      ]);
+      expect(sessionRequiresManagedTools({ sessionKey: MAIN_SESSION_KEY, entry })).toBe(true);
+      expect(hasTrustedToolPolicies()).toBe(true);
+      await expect(
+        runTrustedToolPolicies({ toolName: "write", params: {} }, { toolName: "write" }),
+      ).resolves.toMatchObject({ block: true });
+    } finally {
+      releasePinnedPluginHttpRouteRegistry(registry.registry);
+    }
+  });
+
   afterEach(() => {
     setActivePluginRegistry(createEmptyPluginRegistry());
     resetAgentEventsForTest();

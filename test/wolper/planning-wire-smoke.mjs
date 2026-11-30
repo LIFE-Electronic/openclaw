@@ -257,6 +257,14 @@ try {
   await rpc("agent.wait", { runId: approved.execution_id });
   assert.equal(round, 6);
   assert.equal(await fs.readFile(file, "utf8"), "approved");
+  // The operator must still be able to read and change the plan after normal execution.
+  const afterRun = await rpc("plugins.sessionAction", {
+    pluginId: "wolper-planning",
+    actionId: "status",
+    sessionKey: key,
+  });
+  assert.equal(afterRun.result.execution_admitted, true);
+  assert.deepEqual(await snapshot(), afterRun.result);
   await stop();
   await start();
   assert.equal((await snapshot()).execution_admitted, true);

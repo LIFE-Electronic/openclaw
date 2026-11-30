@@ -30,6 +30,13 @@ export function getPluginRegistryState(): RegistryState | undefined {
   return (globalThis as GlobalRegistryState)[PLUGIN_REGISTRY_STATE];
 }
 
+/** The gateway pins its full registry for HTTP and operator controls. A provider turn
+ * may activate a smaller registry for its own tools in the same process. */
+export function getGatewayPluginRegistry(): RuntimeTrackedPluginRegistry | null {
+  const state = getPluginRegistryState();
+  return state?.httpRoute?.pinned ? state.httpRoute.registry : (state?.activeRegistry ?? null);
+}
+
 export function getActivePluginChannelRegistryFromState(): RuntimeTrackedPluginRegistry | null {
   const state = getPluginRegistryState();
   return state?.channel.registry ?? state?.activeRegistry ?? null;

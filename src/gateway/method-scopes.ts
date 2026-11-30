@@ -1,4 +1,4 @@
-import { getPluginRegistryState } from "../plugins/runtime-state.js";
+import { getGatewayPluginRegistry, getPluginRegistryState } from "../plugins/runtime-state.js";
 import { resolveReservedGatewayMethodScope } from "../shared/gateway-method-policy.js";
 import { normalizeOptionalString as normalizeSessionActionParam } from "../shared/string-coerce.js";
 import {
@@ -90,7 +90,7 @@ function resolveSessionActionRegisteredScopes(params: unknown): OperatorScope[] 
   if (!pluginId || !actionId) {
     return undefined;
   }
-  const registration = getPluginRegistryState()?.activeRegistry?.sessionActions?.find(
+  const registration = getGatewayPluginRegistry()?.sessionActions?.find(
     (entry) => entry.pluginId === pluginId && entry.action.id === actionId,
   );
   if (!registration) {
