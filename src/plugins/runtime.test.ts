@@ -183,6 +183,40 @@ describe("setActivePluginRegistry", () => {
     setActivePluginRegistry(createEmptyPluginRegistry());
   });
 
+  it("keeps the gateway's plugin state when a temporary provider registry retires", async () => {
+    const gateway = createEmptyPluginRegistry();
+    const workspace = createEmptyPluginRegistry();
+    const owner = createPluginRecord({ id: "review-owner", status: "loaded" });
+    const transient = createPluginRecord({ id: "workspace-only", status: "loaded" });
+    gateway.plugins.push(owner);
+    workspace.plugins.push(owner, transient);
+    const reasons: string[] = [];
+    const retired = new Promise<void>((resolve) => {
+      workspace.runtimeLifecycles = workspace.plugins.map((plugin) => ({
+        pluginId: plugin.id,
+        pluginName: plugin.id,
+        source: "/virtual/index.ts",
+        lifecycle: {
+          id: "capture",
+          cleanup({ reason }) {
+            reasons.push(`${plugin.id}:${reason}`);
+            if (plugin === transient) resolve();
+          },
+        },
+      }));
+    });
+    try {
+      setActivePluginRegistry(gateway);
+      pinActivePluginHttpRouteRegistry(gateway);
+      setActivePluginRegistry(workspace);
+      setActivePluginRegistry(createEmptyPluginRegistry());
+      await retired;
+      expect(reasons).toEqual(["review-owner:restart", "workspace-only:disable"]);
+    } finally {
+      resetPluginRuntimeStateForTest();
+    }
+  });
+
   it("does not carry forward httpRoutes when new registry has none", () => {
     const oldRegistry = createEmptyPluginRegistry();
     const fakeRoute = makeRoute("/test");

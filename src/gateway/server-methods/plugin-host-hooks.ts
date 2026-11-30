@@ -6,10 +6,11 @@ import {
   validatePluginsSessionActionResult,
   validatePluginsUiDescriptorsParams,
 } from "../../../packages/gateway-protocol/src/index.js";
+import { isEmbeddedAgentRunActive } from "../../agents/embedded-agent-runner/runs.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
 import { isPluginJsonValue } from "../../plugins/host-hooks.js";
-import { getActivePluginRegistry } from "../../plugins/runtime.js";
+import { getGatewayPluginRegistry } from "../../plugins/runtime-state.js";
 import {
   validateJsonSchemaValue,
   type JsonSchemaValidationError,
@@ -18,6 +19,8 @@ import {
 import { isRecord } from "../../shared/record-coerce.js";
 import { normalizeOptionalString } from "../../shared/string-coerce.js";
 import { ADMIN_SCOPE, READ_SCOPE, WRITE_SCOPE } from "../operator-scopes.js";
+import { loadGatewaySessionRow } from "../session-utils.js";
+import { emitSessionsChanged, hasTrackedActiveSessionRun } from "./sessions.js";
 import type { GatewayRequestHandlers } from "./types.js";
 
 const log = createSubsystemLogger("gateway/plugin-host-hooks");
@@ -50,7 +53,7 @@ export const pluginHostHookHandlers: GatewayRequestHandlers = {
       );
       return;
     }
-    const descriptors = (getActivePluginRegistry()?.controlUiDescriptors ?? []).map((entry) =>
+    const descriptors = (getGatewayPluginRegistry()?.controlUiDescriptors ?? []).map((entry) =>
       Object.assign({}, entry.descriptor, {
         pluginId: entry.pluginId,
         pluginName: entry.pluginName,
@@ -58,7 +61,7 @@ export const pluginHostHookHandlers: GatewayRequestHandlers = {
     );
     respond(true, { ok: true, descriptors }, undefined);
   },
-  "plugins.sessionAction": async ({ params, client, respond }) => {
+  "plugins.sessionAction": async ({ params, client, context, respond }) => {
     if (!validatePluginsSessionActionParams(params)) {
       respond(
         false,
@@ -84,7 +87,7 @@ export const pluginHostHookHandlers: GatewayRequestHandlers = {
       );
       return;
     }
-    const registry = getActivePluginRegistry();
+    const registry = getGatewayPluginRegistry();
     const pluginLoaded = Boolean(
       registry?.plugins.some((plugin) => plugin.id === pluginId && plugin.status === "loaded"),
     );
@@ -166,7 +169,23 @@ export const pluginHostHookHandlers: GatewayRequestHandlers = {
           return;
         }
       }
+      const row =
+        registration.action.requiresIdleSession && sessionKey
+          ? loadGatewaySessionRow(sessionKey)
+          : null;
+      const sessionBusy = Boolean(
+        sessionKey &&
+        row &&
+        (hasTrackedActiveSessionRun({
+          context,
+          requestedKey: sessionKey,
+          canonicalKey: row.key,
+        }) ||
+          (row.sessionId && isEmbeddedAgentRunActive(row.sessionId)) ||
+          row.hasActiveSubagentRun),
+      );
       const result = await registration.action.handler({
+        ...(registration.action.requiresIdleSession ? { sessionBusy } : {}),
         pluginId,
         actionId,
         ...(sessionKey ? { sessionKey } : {}),
@@ -221,6 +240,8 @@ export const pluginHostHookHandlers: GatewayRequestHandlers = {
         );
         return;
       }
+      if (registration.action.changesSession && sessionKey)
+        emitSessionsChanged(context, { sessionKey, reason: "plugin-action" });
       respond(true, {
         ok: true,
         ...(wireResult.result !== undefined ? { result: wireResult.result } : {}),

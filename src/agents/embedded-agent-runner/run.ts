@@ -15,6 +15,7 @@ import { freezeDiagnosticTraceContext } from "../../infra/diagnostic-trace-conte
 import { formatErrorMessage } from "../../infra/errors.js";
 import { buildAgentHookContextChannelFields } from "../../plugins/hook-agent-context.js";
 import { getGlobalHookRunner } from "../../plugins/hook-runner-global.js";
+import { sessionRequiresManagedTools } from "../../plugins/host-hook-state.js";
 import { resolveProviderAuthProfileId } from "../../plugins/provider-runtime.js";
 import { enqueueCommandInLane } from "../../process/command-queue.js";
 import type { CommandQueueEnqueueOptions } from "../../process/command-queue.types.js";
@@ -678,6 +679,12 @@ export async function runEmbeddedAgent(
         agentHarnessRuntimeOverride: params.agentHarnessRuntimeOverride,
       });
       const pluginHarnessOwnsTransport = agentHarness.id !== "openclaw";
+      const managedToolsRequired = sessionRequiresManagedTools({
+        config: params.config,
+        sessionKey: params.sessionKey,
+      });
+      if (managedToolsRequired && pluginHarnessOwnsTransport)
+        throw new Error("This session requires OpenClaw-managed tools.");
       const modelConfigProvider = provider;
       const selectedRuntimeProvider = resolveSelectedOpenAIRuntimeProvider({
         provider,
@@ -3045,17 +3052,18 @@ export async function runEmbeddedAgent(
             timedOut,
             attempt,
           });
-          const nextPlanningOnlyRetryInstruction = emptyAssistantReplyIsSilent
-            ? null
-            : resolvePlanningOnlyRetryInstruction({
-                provider,
-                modelId,
-                executionContract,
-                prompt: params.prompt,
-                aborted,
-                timedOut,
-                attempt,
-              });
+          const nextPlanningOnlyRetryInstruction =
+            managedToolsRequired || emptyAssistantReplyIsSilent
+              ? null
+              : resolvePlanningOnlyRetryInstruction({
+                  provider,
+                  modelId,
+                  executionContract,
+                  prompt: params.prompt,
+                  aborted,
+                  timedOut,
+                  attempt,
+                });
           const nextReasoningOnlyRetryInstruction = emptyAssistantReplyIsSilent
             ? null
             : resolveReasoningOnlyRetryInstruction({

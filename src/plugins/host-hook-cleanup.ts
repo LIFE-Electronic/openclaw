@@ -240,6 +240,7 @@ async function clearPluginOwnedSessionStores(params: {
   sessionEntrySlotKeys?: ReadonlySet<string>;
   storePaths?: readonly string[];
   resolveStorePaths?: ResolveCleanupSessionStorePaths;
+  shouldCleanup?: () => boolean;
 }): Promise<number> {
   if (!params.pluginId && !params.sessionKey) {
     return 0;
@@ -250,6 +251,7 @@ async function clearPluginOwnedSessionStores(params: {
     cleared += await updateSessionStore(
       storePath,
       (store) => {
+        if (params.shouldCleanup && !params.shouldCleanup()) return 0;
         let clearedInStore = 0;
         const now = Date.now();
         for (const [entryKey, entry] of Object.entries(store)) {
@@ -281,6 +283,7 @@ async function clearPromotedSessionEntrySlotStores(params: {
   sessionEntrySlotKeys: ReadonlySet<string>;
   storePaths?: readonly string[];
   resolveStorePaths?: ResolveCleanupSessionStorePaths;
+  shouldCleanup?: () => boolean;
 }): Promise<number> {
   if ((!params.pluginId && !params.sessionKey) || params.sessionEntrySlotKeys.size === 0) {
     return 0;
@@ -291,6 +294,7 @@ async function clearPromotedSessionEntrySlotStores(params: {
     cleared += await updateSessionStore(
       storePath,
       (store) => {
+        if (params.shouldCleanup && !params.shouldCleanup()) return 0;
         let clearedInStore = 0;
         const now = Date.now();
         for (const [entryKey, entry] of Object.entries(store)) {
@@ -375,6 +379,7 @@ export async function runPluginHostCleanup(params: {
               pluginId: params.pluginId,
               sessionKey: params.sessionKey,
               sessionEntrySlotKeys: restartPromotedSessionEntrySlotKeys,
+              shouldCleanup,
               storePaths: params.sessionStorePaths,
               resolveStorePaths: params.resolveSessionStorePaths,
             })
@@ -383,6 +388,7 @@ export async function runPluginHostCleanup(params: {
               pluginId: params.pluginId,
               sessionKey: params.sessionKey,
               sessionEntrySlotKeys,
+              shouldCleanup,
               storePaths: params.sessionStorePaths,
               resolveStorePaths: params.resolveSessionStorePaths,
             });
@@ -554,6 +560,7 @@ export async function cleanupReplacedPluginHostRegistry(params: {
   previousRegistry?: PluginRegistry | null;
   nextRegistry?: PluginRegistry | null;
   shouldCleanup?: () => boolean;
+  resolveLiveOwner?: (pluginId: string) => PluginRegistry | undefined;
 }): Promise<PluginHostCleanupResult> {
   const previousRegistry = params.previousRegistry;
   const shouldCleanup = params.shouldCleanup ?? (() => true);
@@ -563,6 +570,9 @@ export async function cleanupReplacedPluginHostRegistry(params: {
   const nextPluginIds = params.nextRegistry
     ? collectLoadedPluginIds(params.nextRegistry)
     : new Set();
+  const liveOwner =
+    params.resolveLiveOwner ??
+    ((id: string) => (nextPluginIds.has(id) ? (params.nextRegistry ?? undefined) : undefined));
   const previousPluginIds = new Set([
     ...collectLoadedPluginIds(previousRegistry),
     ...collectHostHookPluginIds(previousRegistry),
@@ -574,24 +584,21 @@ export async function cleanupReplacedPluginHostRegistry(params: {
     if (!shouldCleanup()) {
       break;
     }
-    const restarted = nextPluginIds.has(pluginId);
+    const replacement = liveOwner(pluginId);
     const result = await runPluginHostCleanup({
       cfg: params.cfg,
       registry: previousRegistry,
       pluginId,
-      reason: restarted ? "restart" : "disable",
-      preserveSchedulerJobIds: restarted
-        ? collectSchedulerJobIds(params.nextRegistry, pluginId)
+      reason: replacement ? "restart" : "disable",
+      preserveSchedulerJobIds: replacement
+        ? collectSchedulerJobIds(replacement, pluginId)
         : undefined,
-      shouldCleanup,
-      restartPromotedSessionEntrySlotKeys: restarted
-        ? collectRestartPromotedSessionEntrySlotKeys(
-            previousRegistry,
-            params.nextRegistry,
-            pluginId,
-          )
+      // Recheck under the store lock if another registry took ownership while cleanup waited.
+      shouldCleanup: () => shouldCleanup() && liveOwner(pluginId) === replacement,
+      restartPromotedSessionEntrySlotKeys: replacement
+        ? collectRestartPromotedSessionEntrySlotKeys(previousRegistry, replacement, pluginId)
         : undefined,
-      preserveSchedulerOwnerRegistry: restarted ? params.nextRegistry : undefined,
+      preserveSchedulerOwnerRegistry: replacement,
       resolveSessionStorePaths,
     });
     cleanupCount += result.cleanupCount;

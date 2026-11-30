@@ -29,6 +29,8 @@ export type {
 export type PluginHostCleanupReason = "disable" | "reset" | "delete" | "restart";
 
 export type PluginSessionExtensionProjectionContext = {
+  /** Durable admission receipt for this extension’s last approved execution. */
+  admittedExecutionKey?: string;
   sessionKey: string;
   sessionId?: string;
   state: PluginJsonValue | undefined;
@@ -37,6 +39,15 @@ export type PluginSessionExtensionProjectionContext = {
 export type PluginSessionExtensionRegistration = {
   namespace: string;
   description: string;
+  /** Let a plugin advertise its default state on sessions created before first use. */
+  projectAbsent?: boolean;
+  /** True while a session requires the host to enforce policy on every tool call. */
+  requiresManagedTools?: (state: PluginJsonValue, sessionKey: string) => boolean;
+  /** Reserve a chat.send key prefix so only the currently approved execution can be admitted. */
+  approvedExecution?: {
+    keyPrefix: string;
+    currentKey: (state: PluginJsonValue, sessionKey: string) => string | undefined;
+  };
   project?: (ctx: PluginSessionExtensionProjectionContext) => PluginJsonValue | undefined;
   cleanup?: (ctx: { reason: PluginHostCleanupReason; sessionKey?: string }) => void | Promise<void>;
   /**
@@ -111,6 +122,8 @@ export type PluginControlUiDescriptor = {
 };
 
 export type PluginSessionActionContext = {
+  /** Host-authoritative activity at admission for session policy actions. */
+  sessionBusy?: boolean;
   pluginId: string;
   actionId: string;
   sessionKey?: string;
@@ -137,6 +150,10 @@ export type PluginSessionActionResult =
 
 export type PluginSessionActionRegistration = {
   id: string;
+  /** Run workspace policy transitions only between user turns. */
+  requiresIdleSession?: boolean;
+  /** Notify subscribed clients after a successful session state mutation. */
+  changesSession?: boolean;
   description?: string;
   schema?: PluginJsonValue;
   requiredScopes?: OperatorScope[];

@@ -92,6 +92,8 @@ import {
   getActivePluginRegistry,
   getActivePluginRegistryKey,
   listImportedRuntimePluginIds,
+  pinActivePluginHttpRouteRegistry,
+  releasePinnedPluginHttpRouteRegistry,
   setActivePluginRegistry,
 } from "./runtime.js";
 import {
@@ -4003,7 +4005,8 @@ module.exports = { id: "throws-after-import", register() {} };`,
     expect(getGlobalPluginRegistry()).toBe(gatewayRegistry);
     expect(expectGlobalHookRunner(getGlobalHookRunner()).hasHooks("subagent_ended")).toBe(true);
 
-    const defaultRegistry = loadOpenClawPlugins({
+    pinActivePluginHttpRouteRegistry(gatewayRegistry);
+    const defaultOptions = {
       workspaceDir: defaultPlugin.dir,
       config: {
         plugins: {
@@ -4017,8 +4020,11 @@ module.exports = { id: "throws-after-import", register() {} };`,
           },
         },
       },
-    });
-
+    };
+    // Subsequent turns can load the same scoped registry twice from cache.
+    const defaultRegistry = loadOpenClawPlugins(defaultOptions);
+    loadOpenClawPlugins(defaultOptions);
+    releasePinnedPluginHttpRouteRegistry(gatewayRegistry);
     expect(getActivePluginRegistry()).toBe(defaultRegistry);
     expect(getGlobalPluginRegistry()).toBe(gatewayRegistry);
     const globalHookRunner = expectGlobalHookRunner(getGlobalHookRunner());

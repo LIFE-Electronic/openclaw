@@ -11,7 +11,7 @@ import {
 } from "../../../packages/gateway-protocol/src/index.js";
 import { loadSessionStore, updateSessionStore, type SessionEntry } from "../../config/sessions.js";
 import { APPROVALS_SCOPE, READ_SCOPE, WRITE_SCOPE } from "../../gateway/operator-scopes.js";
-import { buildGatewaySessionRow } from "../../gateway/session-utils.js";
+import { buildGatewaySessionRow, listSessionsFromStoreAsync } from "../../gateway/session-utils.js";
 import { withTempConfig } from "../../gateway/test-temp-config.js";
 import { emitAgentEvent, resetAgentEventsForTest } from "../../infra/agent-events.js";
 import { resolvePreferredOpenClawTmpDir } from "../../infra/tmp-openclaw-dir.js";
@@ -29,11 +29,13 @@ import {
   setPluginRunContext,
 } from "../host-hook-runtime.js";
 import {
+  claimPluginSessionExecution,
   drainPluginNextTurnInjections,
   enqueuePluginNextTurnInjection,
   patchPluginSessionExtension,
   projectPluginSessionExtensions,
   projectPluginSessionExtensionsSync,
+  sessionRequiresManagedTools,
 } from "../host-hook-state.js";
 import { buildPluginAgentTurnPrepareContext, isPluginJsonValue } from "../host-hooks.js";
 import { createEmptyPluginRegistry } from "../registry-empty.js";
@@ -725,6 +727,64 @@ describe("host-hook fixture plugin contract", () => {
     ]);
   });
 
+  it("advertises an installed capability on a session without stored plugin state", async () => {
+    const { config, registry } = createPluginRegistryFixture();
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({ id: "capability", name: "Capability" }),
+      register(api) {
+        api.registerSessionExtension({
+          namespace: "feature",
+          description: "Optional feature",
+          projectAbsent: true,
+          project: ({ state }) => state ?? { phase: "off" },
+          requiresManagedTools: (value, key) => key === "agent:main:main" && value === "protected",
+        });
+        api.registerSessionExtension({
+          namespace: "other",
+          description: "Ordinary state",
+          project: () => true,
+        });
+      },
+    });
+    setActivePluginRegistry(registry.registry);
+    expect(
+      sessionRequiresManagedTools({
+        config,
+        sessionKey: "agent:main:main",
+        entry: {
+          sessionId: "1",
+          updatedAt: 1,
+          pluginExtensions: { capability: { feature: "protected" } },
+        },
+      }),
+    ).toBe(true);
+    expect(
+      sessionRequiresManagedTools({
+        config,
+        sessionKey: "agent:main:main",
+        entry: { sessionId: "1", updatedAt: 1 },
+      }),
+    ).toBe(false);
+    const key = "agent:main:main";
+    const list = (search?: string) =>
+      listSessionsFromStoreAsync({
+        cfg: config,
+        storePath: "/tmp/sessions.json",
+        store: { [key]: { sessionId: "1", updatedAt: 1 } },
+        opts: { search },
+      });
+    expect((await list(key)).sessions[0].pluginExtensions?.[0].value).toEqual({ phase: "off" });
+    expect((await list()).sessions[0].pluginExtensions).toBeUndefined();
+    expect(
+      projectPluginSessionExtensionsSync({
+        sessionKey: "agent:main:main",
+        entry: { sessionId: "1", updatedAt: 1 },
+      }),
+    ).toEqual([{ pluginId: "capability", namespace: "feature", value: { phase: "off" } }]);
+  });
+
   it("projects sync session extension projectors into gateway rows without exposing raw state", () => {
     const { config, registry } = createPluginRegistryFixture();
     registerTestPlugin({
@@ -1029,6 +1089,63 @@ describe("host-hook fixture plugin contract", () => {
         value: { state: "visible" },
       },
     ]);
+  });
+
+  it("reserves an approved execution exactly once under concurrent and restarted requests", async () => {
+    const { config, registry } = createPluginRegistryFixture();
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({ id: "execution-owner", name: "Execution owner" }),
+      register(api) {
+        api.registerSessionExtension({
+          namespace: "review",
+          description: "Reviewed execution",
+          approvedExecution: {
+            keyPrefix: "approved-",
+            currentKey: (state, key) =>
+              key === "agent:main:main" && typeof state === "string" ? state : undefined,
+          },
+        });
+      },
+    });
+    setActivePluginRegistry(registry.registry);
+    const dir = await fs.mkdtemp(path.join(resolvePreferredOpenClawTmpDir(), "openclaw-approval-"));
+    const storePath = path.join(dir, "sessions.json");
+    const key = "agent:main:main";
+    const entry: SessionEntry = {
+      sessionId: "session1",
+      updatedAt: Date.now(),
+      pluginExtensions: { "execution-owner": { review: "approved-turn" } },
+    };
+    try {
+      await fs.writeFile(storePath, JSON.stringify({ [key]: entry }));
+      const args = {
+        cfg: { ...config, session: { ...config.session, store: storePath } },
+        sessionKey: key,
+        runId: "approved-turn",
+      };
+      expect(
+        (
+          await Promise.all([claimPluginSessionExecution(args), claimPluginSessionExecution(args)])
+        ).sort(),
+      ).toEqual(["duplicate", "new"]);
+      expect(await claimPluginSessionExecution(args)).toBe("duplicate");
+      expect(await claimPluginSessionExecution({ ...args, runId: "ordinary-turn" })).toBe("new");
+
+      // A delayed dispatch for a superseded proposal must never become an ordinary chat turn.
+      await updateSessionStore(storePath, (store) => {
+        store[key].pluginExtensions = { "execution-owner": { review: "approved-next" } };
+      });
+      await expect(claimPluginSessionExecution(args)).rejects.toThrow(
+        "The approved execution has changed.",
+      );
+      await expect(claimPluginSessionExecution({ ...args, runId: "approved-next" })).resolves.toBe(
+        "new",
+      );
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("requires explicit unset to remove plugin session extension state", async () => {

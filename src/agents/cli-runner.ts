@@ -5,6 +5,7 @@ import { createSubsystemLogger } from "../logging/subsystem.js";
 import { buildAgentHookContextChannelFields } from "../plugins/hook-agent-context.js";
 import { resolveBlockMessage } from "../plugins/hook-decision-types.js";
 import { getGlobalHookRunner } from "../plugins/hook-runner-global.js";
+import { sessionRequiresManagedTools } from "../plugins/host-hook-state.js";
 import { cliBackendLog, formatCliBackendOutputDigest } from "./cli-runner/log.js";
 import {
   loadCliSessionContextEngineMessages,
@@ -212,6 +213,9 @@ async function finalizeCliContextEngineTurn(params: {
 }
 
 export async function runCliAgent(params: RunCliAgentParams): Promise<EmbeddedAgentRunResult> {
+  if (sessionRequiresManagedTools({ config: params.config, sessionKey: params.sessionKey })) {
+    throw new Error("This session requires OpenClaw-managed tools.");
+  }
   // Cron gate must fire before prepareCliRunContext — that call allocates
   // backend resources released only by runPreparedCliAgent's try…finally.
   params.onExecutionStarted?.();

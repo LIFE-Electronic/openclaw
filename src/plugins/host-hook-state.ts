@@ -28,6 +28,7 @@ import {
   type PluginSessionExtensionProjection,
   type PluginSessionExtensionRegistration,
 } from "./host-hooks.js";
+import { getGatewayPluginRegistry } from "./runtime-state.js";
 import { getActivePluginRegistry } from "./runtime.js";
 import { normalizeSessionEntrySlotKey } from "./session-entry-slot-keys.js";
 
@@ -417,6 +418,56 @@ export function getPluginSessionExtensionSync<T extends PluginJsonValue = Plugin
   return value as T | undefined;
 }
 
+/** Reserve a plugin-approved execution before its first side effect. Gateway's in-memory
+ * dedupe alone cannot protect a retried owner approval after a container restart. */
+export async function claimPluginSessionExecution(params: {
+  cfg: OpenClawConfig;
+  sessionKey: string;
+  runId: string;
+}): Promise<"new" | "duplicate"> {
+  // A delayed send must still belong to its plugin after the session has moved to a new plan.
+  const owner = getGatewayPluginRegistry()?.sessionExtensions?.find(({ extension }) => {
+    const prefix = extension.approvedExecution?.keyPrefix;
+    return Boolean(prefix && params.runId.startsWith(prefix));
+  });
+  if (!owner) return "new";
+  const { storePath, storeKey } = loadPluginHostHookSessionEntry(params);
+  return updateSessionStore(storePath, (store) => {
+    const entry = store[storeKey];
+    const state = entry?.pluginExtensions?.[owner.pluginId];
+    const value = state?.[owner.extension.namespace];
+    if (
+      !state ||
+      value === undefined ||
+      owner.extension.approvedExecution?.currentKey(value, storeKey) !== params.runId
+    ) {
+      throw new Error("The approved execution has changed.");
+    }
+    const receipt = owner.extension.namespace + ".admitted";
+    if (state[receipt] === params.runId) return "duplicate";
+    state[receipt] = params.runId;
+    return "new";
+  });
+}
+
+/** External harnesses do not call the host's before-tool policy. */
+export function sessionRequiresManagedTools(params: {
+  config?: OpenClawConfig;
+  sessionKey?: string;
+  entry?: SessionEntry;
+}): boolean {
+  const extensions = getGatewayPluginRegistry()?.sessionExtensions;
+  const key = params.sessionKey;
+  if (!key || !extensions?.some(({ extension }) => extension.requiresManagedTools)) return false;
+  const entry =
+    params.entry ??
+    loadPluginHostHookSessionEntry({ cfg: params.config ?? {}, sessionKey: key }).entry;
+  return extensions.some(({ pluginId, extension }) => {
+    const value = entry?.pluginExtensions?.[pluginId]?.[extension.namespace];
+    return value !== undefined && extension.requiresManagedTools?.(value, key) === true;
+  });
+}
+
 export function getPluginSessionExtensionStateSync(params: {
   cfg: OpenClawConfig;
   pluginId: string;
@@ -457,7 +508,7 @@ export async function patchPluginSessionExtension(params: {
     return { ok: false, error: "plugin session extension value is required unless unset is true" };
   }
   const nextPluginValue = params.value as PluginJsonValue;
-  const registry = getActivePluginRegistry();
+  const registry = getGatewayPluginRegistry();
   const registration = (registry?.sessionExtensions ?? []).find(
     (entry) => entry.pluginId === pluginId && entry.extension.namespace === namespace,
   );
@@ -590,7 +641,7 @@ function collectPluginSessionExtensionProjections(params: {
   sessionKey: string;
   entry: SessionEntry;
 }): PluginSessionExtensionProjection[] {
-  const registry = getActivePluginRegistry();
+  const registry = getGatewayPluginRegistry();
   const extensions = registry?.sessionExtensions ?? [];
   if (extensions.length === 0) {
     return [];
@@ -600,13 +651,17 @@ function collectPluginSessionExtensionProjections(params: {
     const state = params.entry.pluginExtensions?.[registration.pluginId]?.[
       registration.extension.namespace
     ] as PluginJsonValue | undefined;
-    if (state === undefined) {
+    if (state === undefined && !registration.extension.projectAbsent) {
       continue;
     }
     const projected = projectSessionExtensionValue({
       pluginId: registration.pluginId,
       namespace: registration.extension.namespace,
       project: registration.extension.project,
+      admittedExecutionKey:
+        params.entry.pluginExtensions?.[registration.pluginId]?.[
+          registration.extension.namespace + ".admitted"
+        ],
       sessionKey: params.sessionKey,
       sessionId: params.entry.sessionId,
       state,
@@ -642,20 +697,25 @@ function discardUnexpectedPromiseProjection(value: PromiseLike<unknown>): void {
 }
 
 function projectSessionExtensionValue(params: {
+  admittedExecutionKey?: PluginJsonValue;
   pluginId: string;
   namespace: string;
   project?: (ctx: {
+    admittedExecutionKey?: string;
     sessionKey: string;
     sessionId?: string;
     state: PluginJsonValue | undefined;
   }) => PluginJsonValue | undefined;
   sessionKey: string;
   sessionId?: string;
-  state: PluginJsonValue;
+  state: PluginJsonValue | undefined;
 }): PluginJsonValue | undefined | PromiseLike<unknown> | typeof PROJECTION_FAILED {
   try {
     return params.project
       ? (params.project({
+          ...(typeof params.admittedExecutionKey === "string"
+            ? { admittedExecutionKey: params.admittedExecutionKey }
+            : {}),
           sessionKey: params.sessionKey,
           sessionId: params.sessionId,
           state: params.state,

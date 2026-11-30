@@ -88,12 +88,18 @@ async function cleanupPreviousPluginHostRegistry(params: {
   }
   // Async cleanup must not clear state for a registry that has been restored
   // active, but later swaps should not strand cleanup for the retiring registry.
-  const shouldCleanup = () => state.activeRegistry !== params.previousRegistry;
+  const shouldCleanup = () => !isRegistryLive(params.previousRegistry);
   await cleanupReplacedPluginHostRegistry({
     cfg: getRuntimeConfig(),
     previousRegistry: params.previousRegistry,
     nextRegistry,
     shouldCleanup,
+    // A provider's temporary registry can share a plugin with the live gateway.
+    // Retiring that registry must preserve the gateway owner's session policy.
+    resolveLiveOwner: (pluginId) =>
+      [state.httpRoute.registry, state.channel.registry, state.activeRegistry].find((registry) =>
+        registry?.plugins.some((plugin) => plugin.id === pluginId && plugin.status === "loaded"),
+      ) ?? undefined,
   });
 }
 
