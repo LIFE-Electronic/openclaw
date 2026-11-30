@@ -461,8 +461,7 @@ export function sessionRequiresManagedTools(params: {
   if (!key || !extensions?.some(({ extension }) => extension.requiresManagedTools)) return false;
   const entry =
     params.entry ??
-    loadPluginHostHookSessionEntry({ cfg: params.config ?? {}, sessionKey: params.sessionKey })
-      .entry;
+    loadPluginHostHookSessionEntry({ cfg: params.config ?? {}, sessionKey: key }).entry;
   return extensions.some(({ pluginId, extension }) => {
     const value = entry?.pluginExtensions?.[pluginId]?.[extension.namespace];
     return value !== undefined && extension.requiresManagedTools?.(value, key) === true;
