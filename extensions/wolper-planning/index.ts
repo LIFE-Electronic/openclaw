@@ -171,8 +171,9 @@ export default definePluginEntry({
             "A submitted proposal is awaiting the owner's decision. Answer questions using read-only tools. The owner can request changes, cancel or approve in BlueHouse.",
         };
       return {
-        prependSystemContext:
-          "Plan mode is active. Research the request using read-only tools. Ask for clarification if needed. When ready, call submit_plan with the proposed work and ordered steps. End your turn after submitting. Only the user can approve execution in BlueHouse.",
+        prependSystemContext: current.proposal
+          ? "The owner requested changes to the submitted plan. Treat their feedback as revisions to the proposal. Keep the work pending and use submit_plan to present the revised proposal and ordered steps. Only the owner's approval of that revision permits execution."
+          : "Plan mode is active. Research the request using read-only tools. Ask for clarification if needed. When ready, call submit_plan with the proposed work and ordered steps. End your turn after submitting. Only the user can approve execution in BlueHouse.",
       };
     });
     api.registerTrustedToolPolicy({

@@ -63,7 +63,11 @@ import {
   restoreRegisteredEmbeddingProviders,
 } from "./embedding-providers.js";
 import { shouldRejectHardlinkedPluginFiles } from "./hardlink-policy.js";
-import { getGlobalHookRunner, initializeGlobalHookRunner } from "./hook-runner-global.js";
+import {
+  getGlobalHookRunner,
+  getGlobalPluginRegistry,
+  initializeGlobalHookRunner,
+} from "./hook-runner-global.js";
 import { toSafeImportPath } from "./import-specifier.js";
 import { collectPluginManifestCompatCodes } from "./installed-plugin-index-record-builder.js";
 import { loadInstalledPluginIndexInstallRecordsSync } from "./installed-plugin-index-records.js";
@@ -137,6 +141,7 @@ import { installOpenClawPluginSdkNativeResolver } from "./plugin-sdk-native-reso
 import { createEmptyPluginRegistry } from "./registry-empty.js";
 import type { PluginRegistryParams } from "./registry-types.js";
 import { createPluginRegistry, type PluginRecord, type PluginRegistry } from "./registry.js";
+import { getPluginRegistryState } from "./runtime-state.js";
 import {
   getActivePluginRegistry,
   getActivePluginRegistryKey,
@@ -1660,9 +1665,11 @@ function activatePluginRegistry(
   runtimeSubagentMode: "default" | "explicit" | "gateway-bindable",
   workspaceDir?: string,
 ): void {
+  const gateway = getPluginRegistryState()?.httpRoute;
   const preserveGatewayHookRunner =
     runtimeSubagentMode === "default" &&
-    getActivePluginRuntimeSubagentMode() === "gateway-bindable" &&
+    (getActivePluginRuntimeSubagentMode() === "gateway-bindable" ||
+      (gateway?.pinned && gateway.registry === getGlobalPluginRegistry())) &&
     getGlobalHookRunner() !== null;
   setActivePluginRegistry(registry, cacheKey, runtimeSubagentMode, workspaceDir);
   if (!preserveGatewayHookRunner) {

@@ -56,7 +56,15 @@ describe("bundled planning plugin", () => {
     expect(guard({ toolName: "read" }, ctx)).toBeUndefined();
     const tool = api.registerTool.mock.calls[0][0](ctx);
     await tool.execute("call", { proposal: "Change a file", steps: ["Read", "Write"] });
-    const revision = draft.revision + 1;
+    const feedback = (await action("revise", draft.revision + 1, draft.plan_id)).result;
+    expect(hook({}, ctx).prependSystemContext).toMatch(/requested changes/i);
+    expect(guard({ toolName: "exec" }, { ...ctx, runId: "feedback" })?.block).toBe(true);
+    const replacement = api.registerTool.mock.calls[0][0](ctx);
+    await replacement.execute("revision", {
+      proposal: "Change the revised file",
+      steps: ["Read", "Write"],
+    });
+    const revision = feedback.revision + 1;
     expect(
       (
         await transition({

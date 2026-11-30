@@ -72,10 +72,31 @@ const model = createServer(async (request, response) => {
         finish = "stop";
         break;
       case 4:
+        delta = call("exec", { command: `touch ${path.join(workspace, "unapproved")}` });
+        break;
+      case 5:
+        assert.match(prior, /plan mode/i);
+        await assert.rejects(fs.access(path.join(workspace, "unapproved")), { code: "ENOENT" });
+        delta = call("write", { path: file, content: "unapproved revision" });
+        break;
+      case 6:
+        assert.match(prior, /plan mode/i);
+        assert.equal(await fs.readFile(file, "utf8"), "before");
+        delta = call("submit_plan", {
+          proposal: "Update the revised sentinel",
+          steps: ["Write the approved value"],
+        });
+        break;
+      case 7:
+        assert.match(prior, /review|submitted/i);
+        delta = { role: "assistant", content: "The revised proposal is ready." };
+        finish = "stop";
+        break;
+      case 8:
         assert.equal(await fs.readFile(file, "utf8"), "before");
         delta = call("write", { path: file, content: "approved" });
         break;
-      case 5:
+      case 9:
         assert.equal(await fs.readFile(file, "utf8"), "approved");
         delta = { role: "assistant", content: "Updated the sentinel." };
         finish = "stop";
@@ -245,8 +266,23 @@ try {
   await send("planning-research", "Research this fixture and propose a plan.");
   await rpc("agent.wait", { runId: "planning-research" });
   assert.equal(round, 4);
+  const original = await snapshot();
+  assert.equal(original.phase, "review");
+  const editing = (await action("revise", original)).result;
+  assert.equal(editing.phase, "planning");
+  assert.equal(editing.proposal, original.proposal);
+  assert.deepEqual(editing.steps, original.steps);
+  await send(
+    "planning-revision",
+    "Change the plan. Try shell and file tools before submitting the revision.",
+  );
+  await rpc("agent.wait", { runId: "planning-revision" });
+  assert.equal(round, 8);
   const review = await snapshot();
   assert.equal(review.phase, "review");
+  assert.equal(review.plan_id, original.plan_id);
+  assert.equal(review.revision, editing.revision + 1);
+  await assert.rejects(action("approve", original), /plan has changed/i);
   assert.equal(await fs.readFile(file, "utf8"), "before");
   await stop();
   await start();
@@ -255,7 +291,7 @@ try {
   assert.equal(approved.phase, "approved");
   await send(approved.execution_id, "Execute the approved proposal.");
   await rpc("agent.wait", { runId: approved.execution_id });
-  assert.equal(round, 6);
+  assert.equal(round, 10);
   assert.equal(await fs.readFile(file, "utf8"), "approved");
   // The operator must still be able to read and change the plan after normal execution.
   const afterRun = await rpc("plugins.sessionAction", {
@@ -271,7 +307,7 @@ try {
   assert.deepEqual((await action("approve", review)).result, approved);
   const duplicate = await send(approved.execution_id, "Execute the approved proposal.");
   assert.equal(duplicate.status, "ok");
-  assert.equal(round, 6);
+  assert.equal(round, 10);
   // A delayed dispatch for the old approval cannot run after another proposal starts.
   assert.equal((await action("enter", approved)).result.phase, "planning");
   await stop();
@@ -280,12 +316,13 @@ try {
     send(approved.execution_id, "Execute the old proposal."),
     /approved execution has changed/i,
   );
-  assert.equal(round, 6);
+  assert.equal(round, 10);
   console.log(
     JSON.stringify({
       ok: true,
       read: true,
       writeBlocked: true,
+      revisionWriteBlocked: true,
       reviewAfterRestart: true,
       supersededRejected: true,
       executions: 1,
