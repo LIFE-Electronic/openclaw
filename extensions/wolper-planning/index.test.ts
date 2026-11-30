@@ -8,9 +8,12 @@ vi.mock("openclaw/plugin-sdk/session-store-runtime", () => ({
   getSessionEntry: () => env.entry,
   patchSessionEntry: async ({
     update,
+    fallbackEntry,
   }: {
+    fallbackEntry?: SessionEntry;
     update: (entry: SessionEntry) => Partial<SessionEntry> | null;
   }) => {
+    env.entry ??= fallbackEntry;
     if (!env.entry) return null;
     Object.assign(env.entry, await update(env.entry));
     return structuredClone(env.entry);
@@ -90,5 +93,11 @@ describe("bundled planning plugin", () => {
     expect(guard({ toolName: "write" }, { ...ctx, runId: "execution" })).toBeUndefined();
     expect(api.registerTool.mock.calls[0][0](ctx)).toBeNull();
     expect((await action("cancel", revision, draft.plan_id)).ok).toBe(false);
+    const status = api.session.controls.registerSessionAction.mock.calls.find(
+      ([a]) => a.id === "status",
+    )![0].handler;
+    env.entry = undefined;
+    expect((await status(ctx)).result.phase).toBe("off");
+    expect((await action("enter", 0, null)).result.phase).toBe("planning");
   });
 });

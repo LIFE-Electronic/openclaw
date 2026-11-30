@@ -42,10 +42,12 @@ function read(entry?: SessionEntry): PlanState {
 async function change(
   sessionKey: string,
   update: (state: PlanState) => PlanState,
+  allowCreate = false,
 ): Promise<PlanState> {
   const result = await patchSessionEntry({
     sessionKey,
     preserveActivity: true,
+    ...(allowCreate ? { fallbackEntry: { sessionId: randomUUID(), updatedAt: Date.now() } } : {}),
     update(entry) {
       if (entry.acp || (entry.agentHarnessId && entry.agentHarnessId !== "openclaw")) {
         throw new PlanConflict("This session uses a runtime with independently managed tools.");
@@ -92,6 +94,27 @@ export default definePluginEntry({
       executionKey: (state) => decode(state).execution_id ?? undefined,
     });
     api.session.controls.registerSessionAction({
+      id: "status",
+      description: "Discover Plan mode on an empty chat",
+      requiredScopes: ["operator.read"],
+      handler({ sessionKey }) {
+        if (!sessionKey)
+          return { ok: false, code: "CONFLICT", error: "A session key is required." };
+        const entry = getSessionEntry({ sessionKey });
+        const state = read(entry);
+        return {
+          result:
+            state.phase === "approved"
+              ? {
+                  ...state,
+                  execution_admitted:
+                    entry?.pluginExtensions?.[id]?.["plan.admitted"] === state.execution_id,
+                }
+              : state,
+        };
+      },
+    });
+    api.session.controls.registerSessionAction({
       id: "transition",
       description: "Change the owner's planning decision",
       requiresIdleSession: true,
@@ -111,12 +134,17 @@ export default definePluginEntry({
         if (!sessionKey)
           return { ok: false, error: "A session key is required.", code: "CONFLICT" };
         try {
-          const next = await change(sessionKey, (state) => {
-            const result = changePlan(state, payload as PlanAction, randomUUID);
-            if (sessionBusy && result !== state)
-              throw new PlanConflict("Wait for the current run to finish.");
-            return result;
-          });
+          const action = payload as PlanAction;
+          const next = await change(
+            sessionKey,
+            (state) => {
+              const result = changePlan(state, action, randomUUID);
+              if (sessionBusy && result !== state)
+                throw new PlanConflict("Wait for the current run to finish.");
+              return result;
+            },
+            action.action === "enter",
+          );
           api.logger.info(
             `planning decision session=${sessionKey} phase=${next.phase} revision=${next.revision}`,
           );

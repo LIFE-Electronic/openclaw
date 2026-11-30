@@ -212,6 +212,16 @@ try {
     { mode: 0o600 },
   );
   await start();
+  const mainKey = "agent:main:main";
+  const bootstrap = { pluginId: "wolper-planning", sessionKey: mainKey };
+  const mainStatus = await rpc("plugins.sessionAction", { ...bootstrap, actionId: "status" });
+  assert.equal(mainStatus.result.phase, "off");
+  const mainDraft = await rpc("plugins.sessionAction", {
+    ...bootstrap,
+    actionId: "transition",
+    payload: { action: "enter", revision: 0, plan_id: null },
+  });
+  assert.equal(mainDraft.result.phase, "planning");
   const { key } = await rpc("sessions.create", { agentId: "main", label: "Plan proof" });
   const snapshot = async () => {
     const { sessions } = await rpc("sessions.list", { agentId: "main", search: key, limit: 10 });
