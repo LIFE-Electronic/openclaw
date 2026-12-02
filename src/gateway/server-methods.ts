@@ -283,7 +283,7 @@ export const coreGatewayHandlers: GatewayRequestHandlers = {
     loadHandlers: loadChannelsHandlers,
   }),
   ...createLazyCoreHandlers({
-    methods: ["chat.history", "chat.abort", "chat.send", "chat.inject"],
+    methods: ["chat.history", "chat.abort", "chat.send", "chat.steer", "chat.inject"],
     loadHandlers: loadChatHandlers,
   }),
   ...createLazyCoreHandlers({

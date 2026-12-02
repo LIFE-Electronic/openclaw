@@ -175,6 +175,7 @@ import {
 } from "./frames.js";
 import {
   ChatAbortedEventSchema,
+  ChatSteerParamsSchema,
   ChatAbortParamsSchema,
   ChatDeltaEventSchema,
   ChatErrorEventSchema,
@@ -513,6 +514,7 @@ export const ProtocolSchemas = {
   DevicePairResolvedEvent: DevicePairResolvedEventSchema,
   ChatHistoryParams: ChatHistoryParamsSchema,
   ChatSendParams: ChatSendParamsSchema,
+  ChatSteerParams: ChatSteerParamsSchema,
   ChatAbortParams: ChatAbortParamsSchema,
   ChatInjectParams: ChatInjectParamsSchema,
   ChatDeltaEvent: ChatDeltaEventSchema,

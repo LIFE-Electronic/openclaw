@@ -18,12 +18,18 @@ import {
   errorShape,
   formatValidationErrors,
   validateChatAbortParams,
+  validateChatSteerParams,
   validateChatHistoryParams,
   validateChatInjectParams,
   validateChatSendParams,
 } from "../../../packages/gateway-protocol/src/index.js";
 import { CHAT_SEND_SESSION_KEY_MAX_LENGTH } from "../../../packages/gateway-protocol/src/schema.js";
 import { resolveAgentWorkspaceDir, resolveSessionAgentId } from "../../agents/agent-scope.js";
+import { ACTIVE_EMBEDDED_RUNS } from "../../agents/embedded-agent-runner/run-state.js";
+import {
+  committedSteer,
+  readSteerMarker,
+} from "../../agents/embedded-agent-runner/run/identified-steer.js";
 import { rewriteTranscriptEntriesInSessionFile } from "../../agents/embedded-agent-runner/transcript-rewrite.js";
 import { runAgentHarnessBeforeMessageWriteHook } from "../../agents/harness/hook-helpers.js";
 import { resolveProviderIdForAuth } from "../../agents/provider-auth-aliases.js";
@@ -131,6 +137,7 @@ import {
   resolveGatewaySessionThinkingDefault,
   resolveDeletedAgentIdFromSessionKey,
   readRecentSessionMessagesAsync,
+  readSessionMessagesAsync,
   resolveSessionModelRef,
 } from "../session-utils.js";
 import { formatForLog } from "../ws-log.js";
@@ -2222,6 +2229,107 @@ export const chatHandlers: GatewayRequestHandlers = {
       fastMode: entry?.fastMode,
       verboseLevel,
     });
+  },
+  "chat.steer": async ({ params, respond, context, client }) => {
+    if (!validateChatSteerParams(params)) {
+      respond(false, undefined, errorShape(ErrorCodes.INVALID_REQUEST, "Invalid steering request"));
+      return;
+    }
+    const { sessionKey, runId, clientMessageId, message } = params;
+    const input = sanitizeChatSendMessageInput(message);
+    const { cfg, canonicalKey, entry, storePath } = loadSessionEntry(sessionKey);
+    if (
+      !input.ok ||
+      !input.message.trim() ||
+      resolveDeletedAgentIdFromSessionKey(cfg, canonicalKey) ||
+      resolveSendPolicy({
+        cfg,
+        entry,
+        sessionKey: canonicalKey,
+        channel: entry?.channel,
+        chatType: entry?.chatType,
+      }) === "deny"
+    ) {
+      respond(
+        false,
+        undefined,
+        errorShape(ErrorCodes.INVALID_REQUEST, "Steering is unavailable for this conversation"),
+      );
+      return;
+    }
+    const reply = (status: string, ids?: string[]) => {
+      const steerIds =
+        status === "delivered" && ids ? ids.slice(0, ids.indexOf(clientMessageId) + 1) : [];
+      respond(true, {
+        status,
+        runId,
+        clientMessageId,
+        ...(steerIds.length > 1 ? { steerIds } : {}),
+      });
+    };
+    const target = context.chatAbortControllers.get(runId);
+    if (
+      target &&
+      ((target.sessionKey !== sessionKey && target.sessionKey !== canonicalKey) ||
+        !canRequesterAbortChatRun(target, resolveChatAbortRequester(client)))
+    ) {
+      reply("conflict");
+      return;
+    }
+    const handle = entry?.sessionId ? ACTIVE_EMBEDDED_RUNS.get(entry.sessionId) : undefined;
+    if (
+      target &&
+      handle?.identifiedSteering?.runId === runId &&
+      handle.isStreaming() &&
+      !handle.isCompacting()
+    ) {
+      reply(
+        handle.identifiedSteering.submit(clientMessageId, input.message),
+        handle.identifiedSteering.steerIds,
+      );
+      return;
+    }
+    // A lost response must be reconciled against the actual committed user input.
+    // Normal completion is the only outcome that permits a new Wolper turn.
+    if (entry?.sessionId && (!target || !handle?.isStreaming())) {
+      const messages = await readSessionMessagesAsync(
+        entry.sessionId,
+        storePath,
+        entry.sessionFile,
+        { mode: "full", reason: "reconcile identified foreground guidance" },
+      );
+      const ids: string[] = [];
+      for (const item of messages) {
+        const marker = readSteerMarker(item);
+        if (marker?.runId === runId) ids.push(marker.clientMessageId);
+        const saved = committedSteer(item, runId, clientMessageId, input.message);
+        if (saved) {
+          reply(saved, ids);
+          return;
+        }
+      }
+    }
+    if (
+      target &&
+      !target.controller.signal.aborted &&
+      (!handle?.identifiedSteering || handle.identifiedSteering.runId === runId)
+    ) {
+      reply("waiting");
+      return;
+    }
+    const busy = [...context.chatAbortControllers.values()].some(
+      (active) => active.sessionKey === canonicalKey || active.sessionKey === sessionKey,
+    );
+    if (
+      !busy &&
+      !handle &&
+      context.dedupe.get(`chat:${runId}`)?.ok &&
+      !context.chatAbortedRuns.has(runId)
+    ) {
+      reply("finished");
+    } else {
+      reply("conflict");
+    }
   },
   "chat.abort": async ({ params, respond, context, client }) => {
     if (!validateChatAbortParams(params)) {

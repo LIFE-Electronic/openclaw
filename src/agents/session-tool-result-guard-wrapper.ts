@@ -31,6 +31,7 @@ export function guardSessionManager(
     agentId?: string;
     sessionKey?: string;
     heartbeatRunId?: string;
+    assistantSteeringSegment?: () => { runId: string; afterSteerId: string } | undefined;
     backgroundExecution?: import("../infra/wolper-background.js").BackgroundExecution;
     config?: OpenClawConfig;
     contextWindowTokens?: number;
@@ -81,6 +82,19 @@ export function guardSessionManager(
     // Heartbeats suppress live deltas/lifecycle on interactive chat surfaces.
     // Persist their native run identity so transcript and final events join
     // even after a subscriber reconnects; never infer identity from text.
+    // Transcript media can arrive after another steer, so persist its segment identity.
+    const segment = message.role === "assistant" ? opts?.assistantSteeringSegment?.() : undefined;
+    if (message.role === "assistant" && segment) {
+      const previous = (message as AgentMessage & { __openclaw?: unknown }).__openclaw;
+      message = {
+        ...message,
+        __openclaw: {
+          ...(previous && typeof previous === "object" ? previous : {}),
+          ...segment,
+        },
+      } as AgentMessage;
+      changed = true;
+    }
     const execution = opts?.backgroundExecution;
     if (message.role === "assistant" && execution) {
       const previous = (message as AgentMessage & { __openclaw?: unknown })["__openclaw"];

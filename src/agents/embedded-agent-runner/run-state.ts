@@ -8,6 +8,9 @@ import { resolveGlobalSingleton } from "../../shared/global-singleton.js";
 
 export type EmbeddedAgentQueueHandle = {
   kind?: "embedded";
+  identifiedSteering?: ReturnType<
+    typeof import("./run/identified-steer.js").createIdentifiedSteering
+  >;
   queueMessage: (text: string, options?: EmbeddedAgentQueueMessageOptions) => Promise<void>;
   isStreaming: () => boolean;
   isCompacting: () => boolean;
