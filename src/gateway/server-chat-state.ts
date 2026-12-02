@@ -72,6 +72,7 @@ export function createChatRunRegistry(): ChatRunRegistry {
 
 export type ChatRunState = {
   registry: ChatRunRegistry;
+  afterSteerIds: Map<string, { afterSteerId: string; steerIds?: string[] }>;
   rawBuffers: Map<string, string>;
   buffers: Map<string, string>;
   /** Last time any buffered assistant text changed, including suppressed raw buffers. */
@@ -89,6 +90,7 @@ export type ChatRunState = {
 
 export function createChatRunState(): ChatRunState {
   const registry = createChatRunRegistry();
+  const afterSteerIds: ChatRunState["afterSteerIds"] = new Map();
   const rawBuffers = new Map<string, string>();
   const buffers = new Map<string, string>();
   const bufferUpdatedAt = new Map<string, number>();
@@ -100,6 +102,7 @@ export function createChatRunState(): ChatRunState {
   const abortedRuns = new Map<string, number>();
 
   const clearRun = (runId: string) => {
+    afterSteerIds.delete(runId);
     rawBuffers.delete(runId);
     buffers.delete(runId);
     bufferUpdatedAt.delete(runId);
@@ -114,6 +117,7 @@ export function createChatRunState(): ChatRunState {
 
   const clear = () => {
     registry.clear();
+    afterSteerIds.clear();
     rawBuffers.clear();
     buffers.clear();
     bufferUpdatedAt.clear();
@@ -127,6 +131,7 @@ export function createChatRunState(): ChatRunState {
 
   return {
     registry,
+    afterSteerIds,
     rawBuffers,
     buffers,
     bufferUpdatedAt,

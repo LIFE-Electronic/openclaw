@@ -20,7 +20,7 @@ import {
 } from "../../../context-engine/host-compat.js";
 import { resolveContextEngineOwnerPluginId } from "../../../context-engine/registry.js";
 import type { AssembleResult } from "../../../context-engine/types.js";
-import { getAgentRunContext } from "../../../infra/agent-events.js";
+import { emitAgentEvent, getAgentRunContext } from "../../../infra/agent-events.js";
 import { emitTrustedDiagnosticEvent } from "../../../infra/diagnostic-events.js";
 import { resolveDiagnosticModelContentCapturePolicy } from "../../../infra/diagnostic-llm-content.js";
 import {
@@ -288,6 +288,7 @@ import {
   isPrimaryBootstrapRun,
   remapInjectedContextFilesToWorkspace,
 } from "./attempt.bootstrap-context.js";
+import { createIdentifiedSteering } from "./identified-steer.js";
 export { buildContextEnginePromptCacheInfo } from "./attempt.context-engine-helpers.js";
 import {
   rotateTranscriptAfterCompaction,
@@ -1802,6 +1803,7 @@ export async function runEmbeddedAttempt(
     releaseRetainedSessionLock = () => sessionLockController.dispose();
     armExternalAbortSignal();
 
+    let identifiedSteering: ReturnType<typeof createIdentifiedSteering> | undefined;
     let sessionManager: ReturnType<typeof guardSessionManager> | undefined;
     let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
     let removeToolResultContextGuard: (() => void) | undefined;
@@ -1832,6 +1834,10 @@ export async function runEmbeddedAttempt(
       await prewarmSessionFile(params.sessionFile);
       const preparedUserTurnMessage = await params.userTurnTranscriptRecorder?.resolveMessage();
       sessionManager = guardSessionManager(SessionManager.open(params.sessionFile), {
+        assistantSteeringSegment: () =>
+          identifiedSteering?.afterSteerId
+            ? { runId: params.runId, afterSteerId: identifiedSteering.afterSteerId }
+            : undefined,
         heartbeatRunId: getAgentRunContext(params.runId)?.isHeartbeat ? params.runId : undefined,
         backgroundExecution: getAgentRunContext(params.runId)?.origin
           ? {
@@ -1857,8 +1863,16 @@ export async function runEmbeddedAttempt(
         suppressTranscriptOnlyAssistantPersistence:
           params.suppressTranscriptOnlyAssistantPersistence,
         suppressAssistantErrorPersistence: params.suppressAssistantErrorPersistence,
-        onMessagePersisted: () => {
+        onMessagePersisted: (message) => {
           sessionLockController.refreshAfterOwnedSessionWrite();
+          const receipt = identifiedSteering?.persisted(message);
+          if (receipt)
+            emitAgentEvent({
+              runId: params.runId,
+              sessionKey: params.sessionKey,
+              stream: "steer",
+              data: receipt,
+            });
         },
         onUserMessagePersisted: (message) => {
           params.onUserMessagePersisted?.(message);
@@ -3061,11 +3075,22 @@ export async function runEmbeddedAttempt(
         }
       };
 
+      identifiedSteering = createIdentifiedSteering(
+        params.runId,
+        (message) => {
+          activeSession.agent.steer(message);
+        },
+        () =>
+          activeSession.sessionManager
+            .getBranch()
+            .flatMap((entry) => (entry.type === "message" ? [entry.message] : [])),
+      );
       const queueHandle: EmbeddedAgentQueueHandle & {
         kind: "embedded";
         cancel: (reason?: "user_abort" | "restart" | "superseded") => void;
       } = {
         kind: "embedded",
+        identifiedSteering,
         queueMessage: async (text: string, options) => {
           if (options?.steeringMode) {
             activeSession.agent.steeringMode = options.steeringMode;

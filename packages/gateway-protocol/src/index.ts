@@ -121,6 +121,8 @@ import {
   CommandsListParamsSchema,
   type CommandsListResult,
   CommandsListResultSchema,
+  type ChatSteerParams,
+  ChatSteerParamsSchema,
   type ChatAbortParams,
   ChatAbortParamsSchema,
   type ChatEvent,
@@ -807,6 +809,7 @@ export const validateExecApprovalsNodeSetParams = lazyCompile<ExecApprovalsNodeS
 export const validateLogsTailParams = lazyCompile<LogsTailParams>(LogsTailParamsSchema);
 export const validateChatHistoryParams = lazyCompile(ChatHistoryParamsSchema);
 export const validateChatSendParams = lazyCompile(ChatSendParamsSchema);
+export const validateChatSteerParams = lazyCompile<ChatSteerParams>(ChatSteerParamsSchema);
 export const validateChatAbortParams = lazyCompile<ChatAbortParams>(ChatAbortParamsSchema);
 export const validateChatInjectParams = lazyCompile<ChatInjectParams>(ChatInjectParamsSchema);
 export const validateChatEvent = lazyCompile(ChatEventSchema);

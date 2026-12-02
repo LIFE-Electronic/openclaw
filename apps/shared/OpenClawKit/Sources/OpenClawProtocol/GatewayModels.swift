@@ -2360,18 +2360,26 @@ public struct SessionsDeleteParams: Codable, Sendable {
 
 public struct SessionsCompactParams: Codable, Sendable {
     public let key: String
+    public let idleonly: Bool?
+    public let operationid: String?
     public let maxlines: Int?
 
     public init(
         key: String,
+        idleonly: Bool?,
+        operationid: String?,
         maxlines: Int?)
     {
         self.key = key
+        self.idleonly = idleonly
+        self.operationid = operationid
         self.maxlines = maxlines
     }
 
     private enum CodingKeys: String, CodingKey {
         case key
+        case idleonly = "idleOnly"
+        case operationid = "operationId"
         case maxlines = "maxLines"
     }
 }
@@ -6570,6 +6578,32 @@ public struct ChatSendParams: Codable, Sendable {
     }
 }
 
+public struct ChatSteerParams: Codable, Sendable {
+    public let sessionkey: String
+    public let runid: String
+    public let clientmessageid: String
+    public let message: String
+
+    public init(
+        sessionkey: String,
+        runid: String,
+        clientmessageid: String,
+        message: String)
+    {
+        self.sessionkey = sessionkey
+        self.runid = runid
+        self.clientmessageid = clientmessageid
+        self.message = message
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionkey = "sessionKey"
+        case runid = "runId"
+        case clientmessageid = "clientMessageId"
+        case message
+    }
+}
+
 public struct ChatAbortParams: Codable, Sendable {
     public let sessionkey: String
     public let runid: String?
@@ -6611,6 +6645,8 @@ public struct ChatInjectParams: Codable, Sendable {
 }
 
 public struct ChatDeltaEvent: Codable, Sendable {
+    public let aftersteerid: String?
+    public let steerids: [String]?
     public let runid: String
     public let sessionkey: String
     public let spawnedby: String?
@@ -6622,6 +6658,8 @@ public struct ChatDeltaEvent: Codable, Sendable {
     public let usage: AnyCodable?
 
     public init(
+        aftersteerid: String?,
+        steerids: [String]?,
         runid: String,
         sessionkey: String,
         spawnedby: String?,
@@ -6632,6 +6670,8 @@ public struct ChatDeltaEvent: Codable, Sendable {
         replace: Bool?,
         usage: AnyCodable?)
     {
+        self.aftersteerid = aftersteerid
+        self.steerids = steerids
         self.runid = runid
         self.sessionkey = sessionkey
         self.spawnedby = spawnedby
@@ -6644,6 +6684,8 @@ public struct ChatDeltaEvent: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case aftersteerid = "afterSteerId"
+        case steerids = "steerIds"
         case runid = "runId"
         case sessionkey = "sessionKey"
         case spawnedby = "spawnedBy"
@@ -6657,6 +6699,8 @@ public struct ChatDeltaEvent: Codable, Sendable {
 }
 
 public struct ChatFinalEvent: Codable, Sendable {
+    public let aftersteerid: String?
+    public let steerids: [String]?
     public let runid: String
     public let sessionkey: String
     public let spawnedby: String?
@@ -6667,6 +6711,8 @@ public struct ChatFinalEvent: Codable, Sendable {
     public let stopreason: String?
 
     public init(
+        aftersteerid: String?,
+        steerids: [String]?,
         runid: String,
         sessionkey: String,
         spawnedby: String?,
@@ -6676,6 +6722,8 @@ public struct ChatFinalEvent: Codable, Sendable {
         usage: AnyCodable?,
         stopreason: String?)
     {
+        self.aftersteerid = aftersteerid
+        self.steerids = steerids
         self.runid = runid
         self.sessionkey = sessionkey
         self.spawnedby = spawnedby
@@ -6687,6 +6735,8 @@ public struct ChatFinalEvent: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case aftersteerid = "afterSteerId"
+        case steerids = "steerIds"
         case runid = "runId"
         case sessionkey = "sessionKey"
         case spawnedby = "spawnedBy"
@@ -6699,6 +6749,8 @@ public struct ChatFinalEvent: Codable, Sendable {
 }
 
 public struct ChatAbortedEvent: Codable, Sendable {
+    public let aftersteerid: String?
+    public let steerids: [String]?
     public let runid: String
     public let sessionkey: String
     public let spawnedby: String?
@@ -6708,6 +6760,8 @@ public struct ChatAbortedEvent: Codable, Sendable {
     public let stopreason: String?
 
     public init(
+        aftersteerid: String?,
+        steerids: [String]?,
         runid: String,
         sessionkey: String,
         spawnedby: String?,
@@ -6716,6 +6770,8 @@ public struct ChatAbortedEvent: Codable, Sendable {
         message: AnyCodable?,
         stopreason: String?)
     {
+        self.aftersteerid = aftersteerid
+        self.steerids = steerids
         self.runid = runid
         self.sessionkey = sessionkey
         self.spawnedby = spawnedby
@@ -6726,6 +6782,8 @@ public struct ChatAbortedEvent: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case aftersteerid = "afterSteerId"
+        case steerids = "steerIds"
         case runid = "runId"
         case sessionkey = "sessionKey"
         case spawnedby = "spawnedBy"
@@ -6737,6 +6795,8 @@ public struct ChatAbortedEvent: Codable, Sendable {
 }
 
 public struct ChatErrorEvent: Codable, Sendable {
+    public let aftersteerid: String?
+    public let steerids: [String]?
     public let runid: String
     public let sessionkey: String
     public let spawnedby: String?
@@ -6749,6 +6809,8 @@ public struct ChatErrorEvent: Codable, Sendable {
     public let stopreason: String?
 
     public init(
+        aftersteerid: String?,
+        steerids: [String]?,
         runid: String,
         sessionkey: String,
         spawnedby: String?,
@@ -6760,6 +6822,8 @@ public struct ChatErrorEvent: Codable, Sendable {
         usage: AnyCodable?,
         stopreason: String?)
     {
+        self.aftersteerid = aftersteerid
+        self.steerids = steerids
         self.runid = runid
         self.sessionkey = sessionkey
         self.spawnedby = spawnedby
@@ -6773,6 +6837,8 @@ public struct ChatErrorEvent: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case aftersteerid = "afterSteerId"
+        case steerids = "steerIds"
         case runid = "runId"
         case sessionkey = "sessionKey"
         case spawnedby = "spawnedBy"
