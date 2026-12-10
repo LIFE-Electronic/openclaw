@@ -561,6 +561,7 @@ export function createAgentEventHandler({
         : {}),
       ...(spawnedBy && { spawnedBy }),
       seq,
+      ...chatRunState.afterSteerIds.get(clientRunId),
       state: "delta" as const,
       deltaText: broadcastDelta.deltaText,
       ...(broadcastDelta.replace ? { replace: true as const } : {}),
@@ -633,6 +634,7 @@ export function createAgentEventHandler({
         : {}),
       ...(spawnedBy && { spawnedBy }),
       seq,
+      ...chatRunState.afterSteerIds.get(clientRunId),
       state: "delta" as const,
       deltaText: delta.deltaText,
       ...(delta.replace ? { replace: true as const } : {}),
@@ -686,6 +688,7 @@ export function createAgentEventHandler({
     // suppressed the most recent chunk, leaving the client with stale text.
     // Only flush if the buffered text differs from the last broadcast to avoid duplicates.
     flushBufferedChatDeltaIfNeeded(sessionKey, clientRunId, sourceRunId, seq, opts);
+    const segment = chatRunState.afterSteerIds.get(clientRunId);
     chatRunState.clearRun(clientRunId);
     const spawnedBy = resolveSpawnedBy(sessionKey);
     if (jobState === "done") {
@@ -697,6 +700,7 @@ export function createAgentEventHandler({
           : {}),
         ...(spawnedBy && { spawnedBy }),
         seq,
+        ...segment,
         state: "final" as const,
         ...(stopReason && { stopReason }),
         message:
@@ -928,6 +932,24 @@ export function createAgentEventHandler({
           ...eventForClients,
           ...(isHeartbeat !== undefined && { isHeartbeat }),
         };
+    if (
+      !isAborted &&
+      sessionKey &&
+      evt.stream === "steer" &&
+      typeof evt.data.clientMessageId === "string"
+    ) {
+      flushBufferedChatDeltaIfNeeded(sessionKey, clientRunId, evt.runId, evt.seq, {
+        controlUiVisible: isControlUiVisible,
+      });
+      chatRunState.clearRun(clientRunId);
+      const steerIds = evt.data.steerIds;
+      chatRunState.afterSteerIds.set(clientRunId, {
+        afterSteerId: evt.data.clientMessageId,
+        ...(Array.isArray(steerIds) && steerIds.every((id) => typeof id === "string")
+          ? { steerIds }
+          : {}),
+      });
+    }
     const hasSessionMessageSubscribers = sessionKey
       ? sessionMessageSubscribers.get(sessionKey).size > 0
       : false;

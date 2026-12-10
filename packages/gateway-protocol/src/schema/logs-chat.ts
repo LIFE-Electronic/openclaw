@@ -53,6 +53,16 @@ export const ChatSendParamsSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const ChatSteerParamsSchema = Type.Object(
+  {
+    sessionKey: ChatSendSessionKeyString,
+    runId: NonEmptyString,
+    clientMessageId: Type.String({ minLength: 1, maxLength: 200 }),
+    message: NonEmptyString,
+  },
+  { additionalProperties: false },
+);
+
 export const ChatAbortParamsSchema = Type.Object(
   {
     sessionKey: NonEmptyString,
@@ -71,6 +81,8 @@ export const ChatInjectParamsSchema = Type.Object(
 );
 
 const ChatEventBaseSchema = {
+  afterSteerId: Type.Optional(NonEmptyString),
+  steerIds: Type.Optional(Type.Array(NonEmptyString)),
   runId: NonEmptyString,
   sessionKey: NonEmptyString,
   spawnedBy: Type.Optional(NonEmptyString),
